@@ -14,6 +14,18 @@
 pip install somark
 ```
 
+## CLI
+
+```bash
+somark login --region cn
+somark login --region ai
+somark use auto
+somark use oxr
+somark auth status
+```
+
+`login --region` 打开对应官网的浏览器授权页，并把 API 档存成 `auto`。`use` 在 `auto`（官网 API）、`oxr`、`private` 之间切换。`auth status` 查看当前档是否可用。
+
 ## 文档
 
 官方文档请阅读：[docs.somark.tech/documentation](https://docs.somark.tech/open-source-tools)。

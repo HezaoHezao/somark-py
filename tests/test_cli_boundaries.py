@@ -22,7 +22,6 @@ from somark._config import (
     resolve_config,
 )
 from somark._exceptions import AuthenticationError, FileTooLargeError, UnsupportedFileError
-from somark._probe import probe_official_base_url
 from somark.cli._browser_auth import BrowserAuthError
 
 runner = CliRunner()
@@ -88,39 +87,6 @@ def test_classify_destination_rejects_non_http(url):
 
 def test_free_oxr_substring_is_not_the_free_endpoint():
     assert classify_destination("https://evil.example/free-oxr/api") == "private"
-
-
-def test_probe_ignores_non_sk_key_without_calling_network():
-    calls = []
-
-    def _request(base, key, timeout=0):
-        calls.append(base)
-        return True
-
-    assert probe_official_base_url("local-key", request_usage=_request) is None
-    assert calls == []
-
-
-def test_probe_uses_cn_before_ai_and_skips_a_failing_site():
-    seen = []
-
-    def _cn_ok(base, key, timeout=0):
-        seen.append(base)
-        return "somark.cn" in base
-
-    assert probe_official_base_url("sk-test", request_usage=_cn_ok) == "https://somark.cn/api/v1"
-    assert seen == ["https://somark.cn/api/v1"]
-
-    def _only_ai(base, key, timeout=0):
-        if "somark.cn" in base:
-            raise RuntimeError("cn down")
-        return "somark.ai" in base
-
-    assert probe_official_base_url("sk-test", request_usage=_only_ai) == "https://somark.ai/api/v1"
-
-
-def test_probe_returns_none_when_both_sites_reject():
-    assert probe_official_base_url("sk-test", request_usage=lambda *args, **kwargs: False) is None
 
 
 # --- happy path -----------------------------------------------------------------

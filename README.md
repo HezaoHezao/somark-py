@@ -14,6 +14,18 @@ This repository is the Python implementation of the shared SoMark SDK + CLI cont
 pip install somark
 ```
 
+## CLI
+
+```bash
+somark login --region cn
+somark login --region ai
+somark use auto
+somark use oxr
+somark auth status
+```
+
+`login --region` opens the official browser authorization page and stores the API tier as `auto`. `use` switches `auto` (official API), `oxr`, or `private`. `auth status` reports whether the active tier is ready.
+
 ## Documentation
 
 Read the official documentation at [docs.somark.tech/documentation](https://docs.somark.tech/open-source-tools).

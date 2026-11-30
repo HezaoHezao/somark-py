@@ -352,7 +352,15 @@ def is_oxr_endpoint(url: Optional[str]) -> bool:
 
 
 def is_official_api_host(url: Optional[str]) -> bool:
-    return _host_of(url or "") in OFFICIAL_API_HOSTS
+    text = str(url or "").strip()
+    return text.startswith("https://") and _host_of(text) in OFFICIAL_API_HOSTS
+
+
+def _kind_or_none(url: str) -> Optional[str]:
+    try:
+        return classify_destination(url)
+    except ValueError:
+        return None
 
 
 def classify_destination(url: str) -> str:
@@ -362,7 +370,9 @@ def classify_destination(url: str) -> str:
         raise ValueError(f'Invalid base url "{url}". Must start with http:// or https://')
     if is_oxr_endpoint(text):
         return "oxr"
-    if is_official_api_host(text):
+    if _host_of(text) in OFFICIAL_API_HOSTS:
+        if not text.startswith("https://"):
+            raise ValueError(f'Official API host must use https://: "{url}"')
         return "official"
     return "private"
 
@@ -424,7 +434,7 @@ def _apply_active_mode(
             saved_key = _blank(file_cfg.get("api_key"))
             if saved_key is None and sources.get("api_key") == "env":
                 saved_key = _blank(cfg.get("api_key"))
-            saved_official = file_base if file_base and classify_destination(file_base) == "official" else None
+            saved_official = file_base if file_base and _kind_or_none(file_base) == "official" else None
             if saved_official and _same_url(saved_official, url) and saved_key:
                 cfg["api_key"] = saved_key
                 return cfg
@@ -446,7 +456,7 @@ def _apply_active_mode(
         cfg["api_key"] = None
         return cfg
 
-    legacy_private = file_mode is None and bool(file_base) and classify_destination(file_base) == "private"
+    legacy_private = file_mode is None and bool(file_base) and _kind_or_none(file_base) == "private"
     if file_mode == "private" or legacy_private:
         cfg["active_mode"] = "private"
         private_url = _blank(cfg.get("private_base_url"))
@@ -459,6 +469,11 @@ def _apply_active_mode(
             cfg["api_key"] = None
             cfg["request_blocked"] = PRIVATE_URL_HINT
             return cfg
+        if _host_of(private_url) in OFFICIAL_API_HOSTS and not private_url.startswith("https://"):
+            cfg["base_url"] = ""
+            cfg["api_key"] = None
+            cfg["request_blocked"] = AUTO_LOGIN_HINT
+            return cfg
         cfg["base_url"] = private_url
         cfg["api_key"] = chosen_key if explicit_api_key else _blank(cfg.get("private_api_key"))
         return cfg
@@ -469,11 +484,13 @@ def _apply_active_mode(
     key = chosen_key if explicit_api_key else (
         _blank(cfg.get("api_key")) if sources.get("api_key") in {"file", "env", "explicit"} else None
     )
-    if base_value and key and classify_destination(base_value) == "official":
+    if not base_value and key:
+        base_value = DEFAULT_BASE_URL
+    if base_value and key and _kind_or_none(base_value) == "official":
         cfg["base_url"] = base_value.rstrip("/")
         cfg["api_key"] = key
         return cfg
-    if file_mode is None and base_source == "env" and base_value and key:
+    if file_mode is None and base_source == "env" and base_value and key and _kind_or_none(base_value) == "private":
         cfg["base_url"] = base_value.rstrip("/")
         cfg["api_key"] = key
         return cfg

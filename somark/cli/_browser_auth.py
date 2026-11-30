@@ -8,12 +8,13 @@ from urllib.parse import urlparse
 
 import httpx
 
-from somark._config import get_active_profile
+from somark._config import get_active_profile, is_official_api_host
 
 CLIENT_ID_CLI = "somark-cli"
 CLIENT_ID_WORKBUDDY = "somark-workbuddy-cli"
 ORIGIN_CN = "https://somark.cn"
 ORIGIN_AI = "https://somark.ai"
+_LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 
 
 class BrowserAuthError(Exception):
@@ -21,13 +22,32 @@ class BrowserAuthError(Exception):
 
 
 def resolve_auth_origin(default: str) -> str:
-    """本机联调可设 SOMARK_AUTH_ORIGIN=http://127.0.0.1:4869。"""
+    """本机联调可设 SOMARK_AUTH_ORIGIN=http://127.0.0.1:4869。明文只允许回环地址。"""
     override = (os.environ.get("SOMARK_AUTH_ORIGIN") or "").strip().rstrip("/")
-    if override:
-        if not override.startswith(("http://", "https://")):
-            raise BrowserAuthError("SOMARK_AUTH_ORIGIN must start with http:// or https://")
+    if not override:
+        return default.rstrip("/")
+    parsed = urlparse(override)
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme == "https" and host:
         return override
-    return default.rstrip("/")
+    if parsed.scheme == "http" and host in _LOOPBACK_HOSTS:
+        return override
+    raise BrowserAuthError("SOMARK_AUTH_ORIGIN must be https, or http on a loopback host")
+
+
+def _require_verification_uri(uri: str, origin: str) -> None:
+    """授权页必须回到本次授权域。https 以外只接受回环联调。"""
+    target = urlparse(uri)
+    source = urlparse(origin)
+    target_host = (target.hostname or "").lower()
+    source_host = (source.hostname or "").lower()
+    if not target_host or target_host != source_host:
+        raise BrowserAuthError("授权服务返回异常")
+    if target.scheme == "https":
+        return
+    if target.scheme == "http" and source.scheme == "http" and target_host in _LOOPBACK_HOSTS:
+        return
+    raise BrowserAuthError("授权服务返回异常")
 
 
 def client_id_for_current_profile() -> str:
@@ -66,7 +86,11 @@ def run_browser_login(
     root = origin.rstrip("/")
     sender = post or _http_post
     pause = sleep or time.sleep
-    created = _data(sender("POST", f"{root}/api/v2/integration_auth/requests", {"client_id": client_id}))
+    try:
+        created_payload = sender("POST", f"{root}/api/v2/integration_auth/requests", {"client_id": client_id})
+    except httpx.HTTPError as exc:
+        raise BrowserAuthError("授权服务返回异常") from exc
+    created = _data(created_payload)
     request_id = str(created.get("request_id") or "")
     verification_uri = str(created.get("verification_uri") or "")
     verification_code = str(created.get("verification_code") or "")
@@ -78,6 +102,7 @@ def run_browser_login(
         raise BrowserAuthError("授权服务返回异常")
     if not request_id or not verification_uri or not verification_code or not device_code:
         raise BrowserAuthError("授权服务返回异常")
+    _require_verification_uri(verification_uri, root)
 
     print(f"verification_code={verification_code}", flush=True)
     print(f"verification_uri={verification_uri}", flush=True)
@@ -112,7 +137,10 @@ def run_browser_login(
             pause(interval)
             continue
         if data.get("status") == "approved" and data.get("api_key") and data.get("base_url"):
-            return {"api_key": str(data["api_key"]), "base_url": str(data["base_url"]).rstrip("/")}
+            base_url = str(data["base_url"]).rstrip("/")
+            if not is_official_api_host(base_url):
+                raise BrowserAuthError("授权服务返回异常")
+            return {"api_key": str(data["api_key"]), "base_url": base_url}
         raise BrowserAuthError("授权服务返回异常")
     raise BrowserAuthError("授权已过期，没有保存密钥")
 
@@ -120,10 +148,16 @@ def run_browser_login(
 def _http_post(method: str, url: str, body: dict):
     with httpx.Client(timeout=30.0) as client:
         if method == "POST":
-            response = client.post(url, json=body)
+            try:
+                response = client.post(url, json=body)
+            except httpx.HTTPError as exc:
+                raise BrowserAuthError("授权服务返回异常") from exc
             if response.status_code != 200:
                 raise BrowserAuthError("授权服务返回异常")
-            return response.json()
+            try:
+                return response.json()
+            except ValueError as exc:
+                raise BrowserAuthError("授权服务返回异常") from exc
         response = client.post(url, json=body)
         retry_after = 0
         try:

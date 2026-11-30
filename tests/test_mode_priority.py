@@ -71,6 +71,57 @@ def test_legacy_custom_base_url_without_mode_is_not_rewritten_to_oxr():
     assert cfg["base_url"] != OXR_DEFAULT_BASE_URL
 
 
+def test_explicit_key_without_base_url_defaults_to_china():
+    with patch.dict(os.environ, {}, clear=True):
+        with patch("somark._config._load_toml_config", return_value={}):
+            cfg = resolve_config(api_key="sk-x")
+    assert cfg["active_mode"] == "auto"
+    assert cfg["api_key"] == "sk-x"
+    assert cfg["base_url"] == "https://somark.cn/api/v1"
+    assert not cfg["request_blocked"]
+
+
+def test_env_key_without_base_url_defaults_to_china():
+    with patch.dict(os.environ, {"SOMARK_API_KEY": "sk-env"}, clear=True):
+        with patch("somark._config._load_toml_config", return_value={}):
+            cfg = resolve_config()
+    assert cfg["active_mode"] == "auto"
+    assert cfg["api_key"] == "sk-env"
+    assert cfg["base_url"] == "https://somark.cn/api/v1"
+    assert not cfg["request_blocked"]
+
+
+def test_legacy_file_key_without_base_url_defaults_to_china():
+    with patch.dict(os.environ, {}, clear=True):
+        with patch("somark._config._load_toml_config", return_value={"api_key": "sk-old"}):
+            cfg = resolve_config()
+    assert cfg["active_mode"] == "auto"
+    assert cfg["api_key"] == "sk-old"
+    assert cfg["base_url"] == "https://somark.cn/api/v1"
+    assert not cfg["request_blocked"]
+
+
+def test_plaintext_official_url_is_rejected():
+    from somark._config import classify_destination
+
+    try:
+        classify_destination("http://somark.cn/api/v1")
+    except ValueError as exc:
+        assert "https://" in str(exc)
+    else:
+        raise AssertionError("expected ValueError")
+
+
+def test_saved_plaintext_official_url_does_not_keep_the_key():
+    file_cfg = {"api_key": "sk-x", "base_url": "http://somark.cn/api/v1"}
+    with patch.dict(os.environ, {}, clear=True):
+        with patch("somark._config._load_toml_config", return_value=file_cfg):
+            cfg = resolve_config()
+    assert cfg["request_blocked"]
+    assert cfg["api_key"] is None
+    assert cfg["base_url"] in ("", None)
+
+
 def test_fresh_install_uses_auto():
     with patch.dict(os.environ, {}, clear=True):
         with patch("somark._config._load_toml_config", return_value={}):
