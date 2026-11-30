@@ -23,6 +23,7 @@ from somark._config import (
 )
 from somark._exceptions import AuthenticationError, FileTooLargeError, UnsupportedFileError
 from somark._probe import probe_official_base_url
+from somark.cli._browser_auth import BrowserAuthError
 
 runner = CliRunner()
 ENV_KEYS = (
@@ -31,6 +32,7 @@ ENV_KEYS = (
     "SOMARK_API_BASE_URL",
     "SOMARK_PRIVATE_BASE_URL",
     "SOMARK_PRIVATE_API_KEY",
+    "SOMARK_AUTH_ORIGIN",
 )
 
 
@@ -145,25 +147,48 @@ def test_fresh_parse_is_blocked_before_http(isolated, tmp_path):
     assert cfg["api_key"] is None
 
 
-def test_login_no_open_probes_and_saves_official_mode(isolated):
-    with patch("somark.cli.cmd_login.probe_official_base_url", return_value="https://somark.ai/api/v1"):
-        result = runner.invoke(_app(), ["login", "--no-open", "--api-key", "  sk-piped  "])
+def test_login_no_open_saves_browser_credentials(isolated):
+    with patch(
+        "somark.cli.cmd_login.run_browser_login",
+        return_value={"api_key": "sk-browser", "base_url": "https://somark.cn/api/v1"},
+    ) as started:
+        result = runner.invoke(_app(), ["login", "--region", "cn", "--no-open"])
     assert result.exit_code == 0, result.output
     assert "active_mode=auto" in result.output
-    text = _read_config(isolated)
-    assert 'api_key = "sk-piped"' in text
-    assert "https://somark.ai/api/v1" in text
+    started.assert_called_once()
+    assert started.call_args.kwargs["client_id"] == "somark-cli"
+    assert started.call_args.kwargs["origin"] == "https://somark.cn"
     cfg = resolve_config()
     assert cfg["active_mode"] == "auto"
-    assert cfg["base_url"] == "https://somark.ai/api/v1"
-    assert cfg["api_key"] == "sk-piped"
+    assert cfg["base_url"] == "https://somark.cn/api/v1"
+    assert cfg["api_key"] == "sk-browser"
 
 
-def test_login_stdin_key_is_not_treated_as_a_region(isolated):
-    with patch("somark.cli.cmd_login.probe_official_base_url", return_value="https://somark.cn/api/v1"):
-        result = runner.invoke(_app(), ["login", "--no-open"], input="sk-from-stdin\n")
+def test_login_region_ai_uses_global_origin(isolated):
+    with patch(
+        "somark.cli.cmd_login.run_browser_login",
+        return_value={"api_key": "sk-ai", "base_url": "https://somark.ai/api/v1"},
+    ) as started:
+        result = runner.invoke(_app(), ["login", "--region", "ai", "--no-open"])
     assert result.exit_code == 0, result.output
-    assert resolve_config()["api_key"] == "sk-from-stdin"
+    assert started.call_args.kwargs["origin"] == "https://somark.ai"
+
+
+def test_login_without_region_fails_when_not_interactive(isolated):
+    result = runner.invoke(_app(), ["login", "--no-open"])
+    assert result.exit_code == 1, result.output
+    assert "--region cn or --region ai" in result.output
+    assert not (isolated / "config.toml").exists()
+
+
+def test_workbuddy_profile_uses_workbuddy_client(isolated):
+    with patch(
+        "somark.cli.cmd_login.run_browser_login",
+        return_value={"api_key": "sk-wb", "base_url": "https://somark.cn/api/v1"},
+    ) as started:
+        result = runner.invoke(_app(), ["--profile", "workbuddy", "login", "--region", "cn", "--no-open"])
+    assert result.exit_code == 0, result.output
+    assert started.call_args.kwargs["client_id"] == "somark-workbuddy-cli"
 
 
 def test_private_login_activates_private_and_parse_stays_there(isolated, tmp_path):
@@ -259,23 +284,18 @@ def test_use_lists_modes_and_api_alias_means_auto(isolated):
 # --- credential boundaries ------------------------------------------------------
 
 
-def test_official_login_rejects_bad_keys_and_writes_nothing(isolated):
-    for args in (
-        ["login", "--no-open", "--api-key", ""],
-        ["login", "--no-open", "--api-key", "not-sk"],
-        ["login", "--no-open", "--api-key", "   "],
-    ):
-        result = runner.invoke(_app(), args)
-        assert result.exit_code == 1, result.output
-        assert "sk-" in result.output
+def test_official_login_rejects_pasted_keys_and_writes_nothing(isolated):
+    result = runner.invoke(_app(), ["login", "--no-open", "--api-key", "sk-old"])
+    assert result.exit_code == 1, result.output
+    assert "浏览器授权" in result.output
     assert not (isolated / "config.toml").exists()
 
 
-def test_probe_failure_does_not_save(isolated):
-    with patch("somark.cli.cmd_login.probe_official_base_url", return_value=None):
-        result = runner.invoke(_app(), ["login", "--no-open", "--api-key", "sk-dead"])
+def test_browser_login_failure_does_not_save(isolated):
+    with patch("somark.cli.cmd_login.run_browser_login", side_effect=BrowserAuthError("授权未完成，没有保存密钥")):
+        result = runner.invoke(_app(), ["login", "--region", "cn", "--no-open"])
     assert result.exit_code == 1, result.output
-    assert "Nothing was saved" in result.output
+    assert "没有保存密钥" in result.output
     assert not (isolated / "config.toml").exists()
 
 

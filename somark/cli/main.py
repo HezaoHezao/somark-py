@@ -76,8 +76,8 @@ app.command(
     "login",
     context_settings=HELP_CONTEXT_SETTINGS,
     epilog=examples(
-        "somark login --no-open",
-        "somark login --api-key sk-... --no-open",
+        "somark login --region cn",
+        "somark login --region ai",
         "somark login --url https://private.example/api/v1",
     ),
 )(login)
@@ -89,3 +89,7 @@ app.command(
 app.add_typer(auth_app, name="auth")
 # WorkBuddy cli.json unAuth + Skill 使用顶层 logout；auth logout 仍可用
 app.command("logout", context_settings=HELP_CONTEXT_SETTINGS)(logout)
+
+
+if __name__ == "__main__":
+    app()
