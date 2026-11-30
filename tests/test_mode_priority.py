@@ -118,8 +118,36 @@ def test_saved_plaintext_official_url_does_not_keep_the_key():
         with patch("somark._config._load_toml_config", return_value=file_cfg):
             cfg = resolve_config()
     assert cfg["request_blocked"]
+    assert "https://" in cfg["request_blocked"]
+    assert "requires an API key" not in cfg["request_blocked"]
     assert cfg["api_key"] is None
     assert cfg["base_url"] in ("", None)
+
+
+def test_env_plaintext_official_base_url_explains_https():
+    with patch.dict(
+        os.environ,
+        {"SOMARK_API_KEY": "sk-env", "SOMARK_BASE_URL": "http://somark.cn/api/v1"},
+        clear=True,
+    ):
+        with patch("somark._config._load_toml_config", return_value={}):
+            cfg = resolve_config()
+    assert "https://" in (cfg["request_blocked"] or "")
+    assert "requires an API key" not in (cfg["request_blocked"] or "")
+    assert cfg["api_key"] is None
+
+
+def test_sdk_plaintext_official_base_url_still_raises():
+    from somark import SoMark
+
+    with patch.dict(os.environ, {}, clear=True):
+        with patch("somark._config._load_toml_config", return_value={}):
+            try:
+                SoMark(api_key="sk-x", base_url="http://somark.cn/api/v1")
+            except ValueError as exc:
+                assert "https://" in str(exc)
+            else:
+                raise AssertionError("expected ValueError")
 
 
 def test_fresh_install_uses_auto():

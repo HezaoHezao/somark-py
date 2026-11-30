@@ -356,6 +356,11 @@ def is_official_api_host(url: Optional[str]) -> bool:
     return text.startswith("https://") and _host_of(text) in OFFICIAL_API_HOSTS
 
 
+def _plaintext_official(url: Optional[str]) -> bool:
+    text = str(url or "").strip()
+    return bool(text) and _host_of(text) in OFFICIAL_API_HOSTS and not text.startswith("https://")
+
+
 def _kind_or_none(url: str) -> Optional[str]:
     try:
         return classify_destination(url)
@@ -391,6 +396,7 @@ def allows_missing_api_key(base_url: Optional[str], private_base_url: Optional[s
 
 
 AUTO_LOGIN_HINT = "active_mode=auto requires an API key and official base_url. Run: somark login"
+OFFICIAL_HTTPS_HINT = "official host must use https://"
 PRIVATE_URL_HINT = "active_mode=private requires private_base_url. Run: somark login --url <private-base>"
 
 
@@ -469,10 +475,10 @@ def _apply_active_mode(
             cfg["api_key"] = None
             cfg["request_blocked"] = PRIVATE_URL_HINT
             return cfg
-        if _host_of(private_url) in OFFICIAL_API_HOSTS and not private_url.startswith("https://"):
+        if _plaintext_official(private_url):
             cfg["base_url"] = ""
             cfg["api_key"] = None
-            cfg["request_blocked"] = AUTO_LOGIN_HINT
+            cfg["request_blocked"] = OFFICIAL_HTTPS_HINT
             return cfg
         cfg["base_url"] = private_url
         cfg["api_key"] = chosen_key if explicit_api_key else _blank(cfg.get("private_api_key"))
@@ -496,7 +502,7 @@ def _apply_active_mode(
         return cfg
     cfg["base_url"] = ""
     cfg["api_key"] = None
-    cfg["request_blocked"] = AUTO_LOGIN_HINT
+    cfg["request_blocked"] = OFFICIAL_HTTPS_HINT if _plaintext_official(base_value) else AUTO_LOGIN_HINT
     return cfg
 
 

@@ -265,6 +265,14 @@ def test_browser_login_failure_does_not_save(isolated):
     assert not (isolated / "config.toml").exists()
 
 
+def test_cli_plaintext_official_base_url_exits_without_traceback(isolated):
+    result = runner.invoke(_app(), ["--base-url", "http://somark.cn/api/v1", "parse", "missing.pdf"])
+    assert result.exit_code == 1, result.output
+    assert "https://" in result.output
+    assert "Traceback" not in result.output
+    assert not isinstance(result.exception, ValueError)
+
+
 def test_invalid_login_url_is_rejected(isolated):
     result = runner.invoke(_app(), ["login", "--url", "ftp://example.test/api"])
     assert result.exit_code == 1, result.output
