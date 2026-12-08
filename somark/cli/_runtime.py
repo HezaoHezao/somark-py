@@ -6,6 +6,7 @@ import os
 import time
 from dataclasses import dataclass
 from typing import Optional
+from urllib.parse import urlparse
 
 import typer
 
@@ -90,9 +91,35 @@ def _english(choice: Choice) -> bool:
     return is_english()
 
 
+def _origin(url: str) -> tuple:
+    parsed = urlparse(str(url or "").strip())
+    scheme = (parsed.scheme or "").lower()
+    try:
+        port = parsed.port or {"https": 443, "http": 80}.get(scheme)
+    except ValueError:
+        port = None
+    return scheme, (parsed.hostname or "").lower(), port
+
+
+def session_accepts(base: Optional[str], session: Session) -> bool:
+    """会话令牌只发往登录时后端给的 API 地址（同协议、同主机、同端口，路径可以不同）。"""
+    return not base or _origin(base) == _origin(session.base_url)
+
+
 def make_client() -> SoMark:
     choice = current_choice()
     key_on_machine = (os.environ.get("SOMARK_API_KEY") or "").strip() or str(get_config_value("api_key") or "").strip()
+    if choice.kind == "session" and choice.session is not None and not session_accepts(base_url, choice.session):
+        # --base-url 指向别的主机：Bearer 令牌绝不跟过去。这一次按没有会话处理，凭证规则交给
+        # resolve_config（显式 --base-url 到非官网主机不会隐式带官网 Key，到别的官网主机会被拦下）。
+        err_console.print(
+            tr(
+                f"应用授权只发往登录时的地址 {choice.session.base_url}，这次请求（--base-url {base_url}）不会带上它",
+                f"The application authorization is only sent to {choice.session.base_url}; "
+                f"this request (--base-url {base_url}) will not carry it.",
+            )
+        )
+        return SoMark(api_key=api_key, base_url=base_url, timeout=timeout)
     # 提示只进 stderr：parse 默认把结果写到 stdout，`somark parse a.pdf > a.md` 和按 stdout 取结果的插件不能混进提示
     notice = None
     if choice.kind == "session" and choice.session is not None and key_on_machine and not api_key:

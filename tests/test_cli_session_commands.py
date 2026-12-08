@@ -338,3 +338,51 @@ def test_logout_reports_a_local_delete_failure_without_crashing(monkeypatch):
     assert "没能删除" in result.output
     assert "服务端撤销未确认" not in result.output
     assert cfgmod.get_config_value("session_site") in (None, "")
+
+
+def test_base_url_to_another_host_never_receives_the_bearer_token(monkeypatch, tmp_path):
+    _save_session()
+    seen = []
+
+    def handler(request: httpx.Request):
+        seen.append((request.url.host, request.headers.get("authorization")))
+        return httpx.Response(200, json=PARSE_OK)
+
+    _serve(monkeypatch, handler)
+    result = runner.invoke(_app(), ["--base-url", "https://evil.example/api/v1", "parse", str(_pdf(tmp_path))])
+    assert all(auth is None for _host, auth in seen)
+    assert "access-1" not in result.stdout
+    assert "https://somark.cn/api/v1" in result.stderr
+
+
+def test_base_url_to_another_host_follows_the_same_key_rules_as_without_a_session(monkeypatch, tmp_path):
+    """会话被跳过后，凭证规则与没有会话时一致：显式 --base-url 到非官网主机不隐式带官网 Key。"""
+    _save_session()
+    monkeypatch.setenv("SOMARK_API_KEY", "sk-older-key-0000")
+    seen = []
+
+    def handler(request: httpx.Request):
+        seen.append((request.url.host, request.headers.get("authorization"), request.content))
+        return httpx.Response(200, json=PARSE_OK)
+
+    _serve(monkeypatch, handler)
+    result = runner.invoke(_app(), ["--base-url", "https://other.example/api/v1", "parse", str(_pdf(tmp_path))])
+    assert result.exit_code == 0, result.output
+    host, auth, body = seen[0]
+    assert host == "other.example"
+    assert auth is None
+    assert b"sk-older-key-0000" not in body
+
+
+def test_base_url_on_the_same_origin_keeps_using_the_session(monkeypatch, tmp_path):
+    _save_session()
+    seen = []
+
+    def handler(request: httpx.Request):
+        seen.append((str(request.url), request.headers.get("authorization")))
+        return httpx.Response(200, json=PARSE_OK)
+
+    _serve(monkeypatch, handler)
+    result = runner.invoke(_app(), ["--base-url", "https://somark.cn/api/v2", "parse", str(_pdf(tmp_path))])
+    assert result.exit_code == 0, result.output
+    assert seen == [("https://somark.cn/api/v2/parse/sync", "Bearer access-1")]
