@@ -83,7 +83,10 @@ def test_parse_with_session_sends_only_bearer_and_an_idempotency_key(monkeypatch
     assert auth == "Bearer access-1"
     assert b"api_key" not in body and b"sk-older-key-0000" not in body
     assert re.fullmatch(r"[A-Za-z0-9_-]{16,64}", idem or "")
-    assert "本机另有 API Key" in result.output
+    assert "本机另有 API Key" in result.stderr
+    # 结果写到 stdout 时，提示不能混进去
+    assert "本机另有 API Key" not in result.stdout
+    assert "使用应用授权" not in result.stdout
 
 
 def test_parse_refreshes_on_invalid_token_and_resends_with_the_same_key(monkeypatch, tmp_path):

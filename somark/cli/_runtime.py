@@ -13,7 +13,7 @@ from somark import SoMark
 from somark._config import get_config_value, resolve_config, save_config
 from somark.cli._credential_choice import Choice, call_notice, choose_credential, mask_key
 from somark.cli._locale import is_english, tr
-from somark.cli._output import console, print_error
+from somark.cli._output import err_console, print_error
 from somark.cli._session import Session, SessionStore, SessionStoreError, note_seen_api_key
 from somark.cli._session_http import attach_session
 
@@ -93,10 +93,14 @@ def _english(choice: Choice) -> bool:
 def make_client() -> SoMark:
     choice = current_choice()
     key_on_machine = (os.environ.get("SOMARK_API_KEY") or "").strip() or str(get_config_value("api_key") or "").strip()
+    # 提示只进 stderr：parse 默认把结果写到 stdout，`somark parse a.pdf > a.md` 和按 stdout 取结果的插件不能混进提示
+    notice = None
     if choice.kind == "session" and choice.session is not None and key_on_machine and not api_key:
-        console.print(call_notice(choice, mask_key(key_on_machine), "", _english(choice)) or "")
+        notice = call_notice(choice, mask_key(key_on_machine), "", _english(choice))
     if choice.kind == "api_key" and choice.session is not None and not api_key:
-        console.print(call_notice(choice, mask_key(choice.api_key or ""), tr("API Key 所属项目", "the API key's project"), _english(choice)) or "")
+        notice = call_notice(choice, mask_key(choice.api_key or ""), tr("API Key 所属项目", "the API key's project"), _english(choice))
+    if notice:
+        err_console.print(notice)
     try:
         if choice.kind == "session" and choice.session is not None and not api_key:
             client = SoMark(api_key=None, base_url=base_url or choice.session.base_url, timeout=timeout)
