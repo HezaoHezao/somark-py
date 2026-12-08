@@ -11,10 +11,10 @@ from typing import Callable, Optional
 import httpx
 
 from somark._config import CONFIG_DIR
-from somark._exceptions import SessionExpired, TimeoutError
+from somark._exceptions import ConnectionError, SessionExpired, TimeoutError
 from somark.cli._browser_auth import ORIGIN_AI, ORIGIN_CN, resolve_auth_origin
 from somark.cli._locale import tr
-from somark.cli._session import Session, SessionStore
+from somark.cli._session import Session, SessionStore, SessionStoreError
 
 
 def origin_for_site(site: str) -> str:
@@ -38,16 +38,82 @@ def _data(payload: object) -> dict:
     return data
 
 
+def _reason(payload: object) -> str:
+    data = payload.get("data") if isinstance(payload, dict) else None
+    reason = data.get("reason") if isinstance(data, dict) else None
+    return str(reason) if reason else ""
+
+
+# 后端确认这条会话已经不能再续期：清掉本机记录，提示重新登录。
+_TERMINAL_MESSAGES = {
+    "refresh_token_reused": (
+        "应用授权已被服务端撤销（刷新令牌被重复使用），请重新运行 somark login",
+        "The application authorization was revoked by the server (refresh token reuse). Run somark login again.",
+    ),
+    "session_revoked": (
+        "应用授权已被撤销（可能在工作台撤销或修改了密码），请重新运行 somark login",
+        "The application authorization was revoked (in the workbench or by a password change). Run somark login again.",
+    ),
+    "session_expired": (
+        "应用授权已到期（最长 30 天），请重新运行 somark login",
+        "The application authorization has expired (30-day limit). Run somark login again.",
+    ),
+    "project_unavailable": (
+        "授权的项目已不可用（可能已被删除），请重新运行 somark login 选择项目",
+        "The authorized project is no longer available. Run somark login and choose a project.",
+    ),
+}
+
+
+def _transient() -> str:
+    return tr(
+        "暂时无法连接授权服务续期应用授权，请稍后重试",
+        "Could not reach the authorization service to renew the application authorization. Try again later.",
+    )
+
+
+def _client_disabled(client_id: str) -> str:
+    return tr(
+        f"应用 {client_id} 已被停用，暂时无法续期。请稍后再试，或改用 somark login --api-key",
+        f"The application {client_id} is disabled and cannot be renewed right now. Try later, or use somark login --api-key.",
+    )
+
+
+def _forget(store: SessionStore, session: Session) -> None:
+    try:
+        store.delete(session.site, session.client_id)
+    except SessionStoreError:
+        pass
+
+
 def refresh(origin: str, session: Session, store: SessionStore, post: Callable, lock) -> Session:
+    """用刷新令牌换一对新令牌。按后端的 reason 区分三类失败：
+
+    - 网络错误、429、5xx：临时故障，抛 ConnectionError，本机会话不动；
+    - 409 refresh_conflict：同一枚令牌刚被别的请求换走，按后端宽限再试一次；
+    - 会话确实不能再用（撤销、到期、令牌重复使用、项目不可用、会话不存在）：
+      删掉本机记录，抛 SessionExpired。client_disabled 例外：后端说明重新启用后
+      还能接着用，所以只提示、不删除。
+    """
     with lock:
         current = store.load(session.site, session.client_id) or session
         if current.refresh_token != session.refresh_token:
             return current
-        status, payload = post(
-            f"{origin.rstrip('/')}/api/v2/integration_auth/refresh",
-            {"client_id": current.client_id, "refresh_token": current.refresh_token},
-        )
+        url = f"{origin.rstrip('/')}/api/v2/integration_auth/refresh"
+        body = {"client_id": current.client_id, "refresh_token": current.refresh_token}
+        status, payload = post(url, body)
+        if status == 409 and _reason(payload) == "refresh_conflict":
+            status, payload = post(url, body)
+        if status == 0 or status == 429 or status >= 500:
+            raise ConnectionError(_transient())
         if status != 200:
+            reason = _reason(payload)
+            if reason == "client_disabled":
+                raise SessionExpired(_client_disabled(current.client_id))
+            if status in (401, 404) or reason in _TERMINAL_MESSAGES:
+                _forget(store, current)
+                zh, en = _TERMINAL_MESSAGES.get(reason, (None, None))
+                raise SessionExpired(tr(zh, en) if zh else _expired())
             raise SessionExpired(_expired())
         data = _data(payload)
         updated = replace(

@@ -7,7 +7,15 @@ import typer
 from rich.table import Table
 
 from somark._config import enforce_oxr_input_limits, is_oxr_endpoint, resolve_config
-from somark._exceptions import InvalidParamError, SoMarkError
+from somark._exceptions import AuthenticationError, ConnectionError, InvalidParamError, SoMarkError
+
+
+def _exit_code_for(exc: SoMarkError) -> int:
+    """鉴权和网络问题退出码 2，其余 1。按类型判断，子类（如 SessionExpired）也算鉴权。"""
+    if isinstance(exc, (AuthenticationError, ConnectionError)):
+        return 2
+    name = type(exc).__name__.lower()
+    return 2 if "auth" in name or "connection" in name else 1
 from somark._models import ElementFormats, ExtractConfig, OutputPlan, normalize_save_formats, plan_output
 import somark.cli._runtime as runtime
 from somark.cli._help import HELP_CONTEXT_SETTINGS, examples
@@ -183,7 +191,7 @@ def parse(
             console.print(f"Task ID: {response.task_id}")
     except SoMarkError as e:
         print_error(str(e))
-        raise typer.Exit(2 if "auth" in type(e).__name__.lower() or "connection" in type(e).__name__.lower() else 1)
+        raise typer.Exit(_exit_code_for(e))
     except ValueError as e:
         print_error(str(e))
         raise typer.Exit(1)

@@ -38,7 +38,8 @@ def test_refresh_is_serialized():
     assert store.load("cn", "somark-cli").refresh_token == "r2"
 
 
-def test_refresh_401_does_not_replace_the_stored_token():
+def test_refresh_401_forgets_the_dead_local_session():
+    """后端拒绝续期：不写入新令牌，并删掉本机这条已不能用的会话，status 才不会继续报已登录。"""
     store = SessionStore(MemoryKeyring())
     session = _session(refresh_token="old")
     store.save(session)
@@ -46,9 +47,78 @@ def test_refresh_401_does_not_replace_the_stored_token():
     def post(url, body):
         return 401, {"code": 401, "data": {"reason": "invalid_token"}}
 
-    with pytest.raises(SessionExpired):
+    with pytest.raises(SessionExpired, match="somark login"):
         refresh("https://somark.cn", session, store, post, threading.Lock())
+    assert store.load("cn", "somark-cli") is None
+
+
+def _refresh_with(*replies):
+    store = SessionStore(MemoryKeyring())
+    session = _session(refresh_token="old")
+    store.save(session)
+    sent = []
+    queue = list(replies)
+
+    def post(url, body):
+        sent.append(body["refresh_token"])
+        return queue.pop(0)
+
+    return store, session, sent, post
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        (0, {}),
+        (429, {"code": 429, "message": "slow down"}),
+        (503, {"code": 503, "message": "授权服务暂不可用"}),
+    ],
+)
+def test_transient_refresh_failures_keep_the_session_and_do_not_ask_to_login(reply):
+    from somark._exceptions import ConnectionError as SoMarkConnectionError
+
+    store, session, _sent, post = _refresh_with(reply)
+    with pytest.raises(SoMarkConnectionError) as caught:
+        refresh("https://somark.cn", session, store, post, threading.Lock())
+    assert "somark login" not in str(caught.value)
     assert store.load("cn", "somark-cli").refresh_token == "old"
+
+
+def test_refresh_conflict_is_retried_once_under_the_grace_window():
+    ok = (200, {"code": 0, "data": {"access_token": "a2", "refresh_token": "r2", "expires_in": 900}})
+    conflict = (409, {"code": 409, "data": {"reason": "refresh_conflict"}})
+    store, session, sent, post = _refresh_with(conflict, ok)
+    updated = refresh("https://somark.cn", session, store, post, threading.Lock())
+    assert sent == ["old", "old"]
+    assert updated.refresh_token == "r2"
+    assert store.load("cn", "somark-cli").refresh_token == "r2"
+
+
+def test_client_disabled_is_reported_but_the_session_is_kept():
+    store, session, _sent, post = _refresh_with((401, {"code": 401, "data": {"reason": "client_disabled"}}))
+    with pytest.raises(SessionExpired, match="停用"):
+        refresh("https://somark.cn", session, store, post, threading.Lock())
+    assert store.load("cn", "somark-cli") is not None
+
+
+@pytest.mark.parametrize(
+    "status,reason,expected",
+    [
+        (401, "refresh_token_reused", "重复使用"),
+        (401, "session_revoked", "已被撤销"),
+        (401, "session_expired", "30 天"),
+        (409, "project_unavailable", "项目已不可用"),
+        (404, None, "已失效"),
+    ],
+)
+def test_terminal_refresh_rejections_explain_why_and_forget_the_session(status, reason, expected):
+    payload = {"code": status, "data": {"reason": reason} if reason else ""}
+    store, session, _sent, post = _refresh_with((status, payload))
+    with pytest.raises(SessionExpired) as caught:
+        refresh("https://somark.cn", session, store, post, threading.Lock())
+    assert expected in str(caught.value)
+    assert "somark login" in str(caught.value)
+    assert store.load("cn", "somark-cli") is None
 
 
 def _attached(handler, max_retries=0, session=None):

@@ -37,8 +37,8 @@ class APIError(SoMarkError):
         self.reason = reason
 
 
-class SessionExpired(SoMarkError):
-    """应用会话已撤销或无法刷新。"""
+class SessionExpired(AuthenticationError):
+    """应用会话已撤销或无法刷新。属于鉴权失败，CLI 按鉴权错误给退出码。"""
 
 class ConnectionError(SoMarkError):
     """Raised when network connection fails."""

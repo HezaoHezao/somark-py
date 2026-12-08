@@ -124,7 +124,7 @@ def test_parse_tells_the_user_to_login_again_when_refresh_is_rejected(monkeypatc
     _serve(monkeypatch, handler)
     monkeypatch.setattr("somark.cli._session_http._default_post", lambda url, body: (401, {"code": 401}))
     result = runner.invoke(_app(), ["parse", str(_pdf(tmp_path))])
-    assert result.exit_code != 0
+    assert result.exit_code == 2  # 鉴权类错误，与缺少/无效 API Key 一致
     assert "somark login" in result.output
 
 
