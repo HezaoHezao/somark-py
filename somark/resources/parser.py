@@ -1,9 +1,39 @@
 from __future__ import annotations
+import secrets
 from pathlib import Path
 from typing import Optional, List, Dict, Union, overload
 
 from somark._models import ParseResponse, Task, AsyncTask, ExtractConfig, ElementFormats
 from somark._exceptions import AuthenticationError
+
+
+def _enforce_oxr_for_http(http, files: list[str]) -> None:
+    """Apply free-tier limits only when this request's host is the OXR endpoint."""
+    from somark._config import enforce_oxr_input_limits, is_oxr_endpoint
+
+    base = getattr(http, "base_url", None)
+    if isinstance(base, str) and is_oxr_endpoint(base):
+        enforce_oxr_input_limits(files)
+
+
+def _require_parser_credentials(http) -> None:
+    from somark._config import allows_missing_api_key
+
+    supplier = getattr(http, "__dict__", {}).get("bearer_supplier")
+    if callable(supplier):
+        return
+    blocked = getattr(http, "request_blocked", None)
+    if isinstance(blocked, str) and blocked:
+        raise AuthenticationError(blocked)
+    if getattr(http, "api_key", None):
+        return
+    base = getattr(http, "base_url", None) or ""
+    private_url = getattr(http, "private_base_url", None)
+    if allows_missing_api_key(base, private_url):
+        return
+    if not str(base).strip():
+        raise AuthenticationError("active_mode=private requires private_base_url. Run: somark login --url <private-base>")
+    raise AuthenticationError("api_key is required for parser operations.")
 from somark._warnings import collect_api_warnings, emit_warnings
 from somark.resources._parse_core import (
     FileInput,
@@ -16,13 +46,41 @@ from somark.resources._parse_core import (
 )
 
 
+# 同步解析按幂等键命中一个还没跑完的任务时，后端不会等它跑完，
+# 而是返回 code=0 的任务快照（只有 task_id 和 status，没有 result）。
+# 这种响应要改去 /parse/async_check 跟进，否则会当成"成功但内容为空"。
+_FOLLOW_STATUSES = {"waiting", "queuing", "processing", "converting", "success"}
+_FOLLOW_POLL_INTERVAL = 3.0
+_FOLLOW_MIN_TIMEOUT = 120.0
+
+
+def _snapshot_task_id(result: object) -> Optional[str]:
+    if not isinstance(result, dict):
+        return None
+    data = result.get("data")
+    if not isinstance(data, dict) or data.get("result") is not None:
+        return None
+    status = str(data.get("status") or "").strip().lower()
+    task_id = data.get("task_id")
+    if status in _FOLLOW_STATUSES and isinstance(task_id, str) and task_id:
+        return task_id
+    return None
+
+
+def _follow_timeout(http) -> float:
+    try:
+        configured = float(getattr(http, "timeout", 0) or 0)
+    except (TypeError, ValueError):
+        configured = 0.0
+    return max(configured, _FOLLOW_MIN_TIMEOUT)
+
+
 class DocumentParser:
     def __init__(self, http):
         self._http = http
 
     def _check_api_key(self):
-        if not self._http.api_key:
-            raise AuthenticationError("api_key is required for parser operations.")
+        _require_parser_credentials(self._http)
 
     def _poll_task(self, task_id: str) -> dict:
         self._check_api_key()
@@ -44,9 +102,15 @@ class DocumentParser:
         data = build_parse_data(formats or ["md"], element_formats, extract_config)
         with open(file, "rb") as f:
             files = {"file": (file, f, "application/octet-stream")}
-            result = self._http.post("/parse/sync", data=data, files=files)
-        response = ParseResponse.from_api(result)
-        emit_warnings(response.warnings)
+            result = self._http.post("/parse/sync", data=data, files=files, headers={"Idempotency-Key": secrets.token_urlsafe(16)})
+        pending = _snapshot_task_id(result)
+        if pending:
+            response = Task(pending, self._poll_task).wait(
+                poll_interval=_FOLLOW_POLL_INTERVAL, timeout=_follow_timeout(self._http)
+            )
+        else:
+            response = ParseResponse.from_api(result)
+            emit_warnings(response.warnings)
         response.source_file_name = Path(file).name
         return response
 
@@ -81,6 +145,7 @@ class DocumentParser:
         self._check_api_key()
         resolved = resolve_file_inputs(file, file_list=file_list)
         ensure_files_exist(resolved.files)
+        _enforce_oxr_for_http(self._http, resolved.files)
         batch = run_limited_sync(
             resolved.files,
             lambda item: self._parse_one(
@@ -103,7 +168,7 @@ class DocumentParser:
         data = build_parse_data(formats or ["md"], element_formats, extract_config)
         with open(file, "rb") as f:
             files = {"file": (file, f, "application/octet-stream")}
-            result = self._http.post("/parse/async", data=data, files=files)
+            result = self._http.post("/parse/async", data=data, files=files, headers={"Idempotency-Key": secrets.token_urlsafe(16)})
         task_id = result.get("data", {}).get("task_id", "")
         warnings = collect_api_warnings(result)
         emit_warnings(warnings)
@@ -140,6 +205,7 @@ class DocumentParser:
         self._check_api_key()
         resolved = resolve_file_inputs(file, file_list=file_list)
         ensure_files_exist(resolved.files)
+        _enforce_oxr_for_http(self._http, resolved.files)
         batch = run_limited_sync(
             resolved.files,
             lambda item: self._create_one(
@@ -157,8 +223,7 @@ class AsyncDocumentParser:
         self._http = http
 
     def _check_api_key(self):
-        if not self._http.api_key:
-            raise AuthenticationError("api_key is required for parser operations.")
+        _require_parser_credentials(self._http)
 
     async def _poll_task(self, task_id: str) -> dict:
         self._check_api_key()
@@ -180,9 +245,15 @@ class AsyncDocumentParser:
         data = build_parse_data(formats or ["md"], element_formats, extract_config)
         with open(file, "rb") as f:
             files = {"file": (file, f, "application/octet-stream")}
-            result = await self._http.post("/parse/sync", data=data, files=files)
-        response = ParseResponse.from_api(result)
-        emit_warnings(response.warnings)
+            result = await self._http.post("/parse/sync", data=data, files=files, headers={"Idempotency-Key": secrets.token_urlsafe(16)})
+        pending = _snapshot_task_id(result)
+        if pending:
+            response = await AsyncTask(pending, self._poll_task).wait(
+                poll_interval=_FOLLOW_POLL_INTERVAL, timeout=_follow_timeout(self._http)
+            )
+        else:
+            response = ParseResponse.from_api(result)
+            emit_warnings(response.warnings)
         response.source_file_name = Path(file).name
         return response
 
@@ -217,6 +288,7 @@ class AsyncDocumentParser:
         self._check_api_key()
         resolved = resolve_file_inputs(file, file_list=file_list)
         ensure_files_exist(resolved.files)
+        _enforce_oxr_for_http(self._http, resolved.files)
         batch = await run_limited_async(
             resolved.files,
             lambda item: self._parse_one(
@@ -239,7 +311,7 @@ class AsyncDocumentParser:
         data = build_parse_data(formats or ["md"], element_formats, extract_config)
         with open(file, "rb") as f:
             files = {"file": (file, f, "application/octet-stream")}
-            result = await self._http.post("/parse/async", data=data, files=files)
+            result = await self._http.post("/parse/async", data=data, files=files, headers={"Idempotency-Key": secrets.token_urlsafe(16)})
         task_id = result.get("data", {}).get("task_id", "")
         warnings = collect_api_warnings(result)
         emit_warnings(warnings)
@@ -276,6 +348,7 @@ class AsyncDocumentParser:
         self._check_api_key()
         resolved = resolve_file_inputs(file, file_list=file_list)
         ensure_files_exist(resolved.files)
+        _enforce_oxr_for_http(self._http, resolved.files)
         batch = await run_limited_async(
             resolved.files,
             lambda item: self._create_one(
