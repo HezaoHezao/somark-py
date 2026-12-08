@@ -19,6 +19,12 @@ RETRY_CODES = {1101, 1124}
 RETRY_HTTP_STATUSES = {500, 502, 503, 504}
 
 
+def _describe(exc: Exception) -> str:
+    """部分 httpx 异常（如 RemoteProtocolError）的 str 为空，至少给出异常类型。"""
+    text = str(exc).strip()
+    return f"{type(exc).__name__}: {text}" if text else type(exc).__name__
+
+
 def _payload_of(response: httpx.Response) -> Dict[str, Any]:
     try:
         parsed = response.json()
@@ -141,12 +147,16 @@ class HttpClient:
                         continue
                     raise_for_code(code, result.get("message", result.get("msg", "")))
                 return result
-            except httpx.ConnectError as e:
-                last_exc = ConnectionError(str(e))
+            except httpx.TimeoutException as e:
+                last_exc = TimeoutError(_describe(e))
                 if attempt < self.max_retries:
                     time.sleep(2 ** attempt)
-            except httpx.TimeoutException as e:
-                last_exc = TimeoutError(str(e))
+            except httpx.UnsupportedProtocol as e:
+                raise ConnectionError(_describe(e))
+            except httpx.TransportError as e:
+                # 连接被重置、读写中断、协议错误、代理错误等都属于传输层故障。
+                # 每次提交都带 Idempotency-Key，重发不会重复建任务或重复扣费。
+                last_exc = ConnectionError(_describe(e))
                 if attempt < self.max_retries:
                     time.sleep(2 ** attempt)
             except (AuthenticationError, APIError):
@@ -248,12 +258,14 @@ class AsyncHttpClient:
                         continue
                     raise_for_code(code, result.get("message", result.get("msg", "")))
                 return result
-            except httpx.ConnectError as e:
-                last_exc = ConnectionError(str(e))
+            except httpx.TimeoutException as e:
+                last_exc = TimeoutError(_describe(e))
                 if attempt < self.max_retries:
                     await asyncio.sleep(2 ** attempt)
-            except httpx.TimeoutException as e:
-                last_exc = TimeoutError(str(e))
+            except httpx.UnsupportedProtocol as e:
+                raise ConnectionError(_describe(e))
+            except httpx.TransportError as e:
+                last_exc = ConnectionError(_describe(e))
                 if attempt < self.max_retries:
                     await asyncio.sleep(2 ** attempt)
             except (AuthenticationError, APIError):
