@@ -1,4 +1,5 @@
 from __future__ import annotations
+import secrets
 from pathlib import Path
 from typing import Optional, List, Dict, Union, overload
 
@@ -18,6 +19,9 @@ def _enforce_oxr_for_http(http, files: list[str]) -> None:
 def _require_parser_credentials(http) -> None:
     from somark._config import allows_missing_api_key
 
+    supplier = getattr(http, "__dict__", {}).get("bearer_supplier")
+    if callable(supplier):
+        return
     blocked = getattr(http, "request_blocked", None)
     if isinstance(blocked, str) and blocked:
         raise AuthenticationError(blocked)
@@ -69,7 +73,7 @@ class DocumentParser:
         data = build_parse_data(formats or ["md"], element_formats, extract_config)
         with open(file, "rb") as f:
             files = {"file": (file, f, "application/octet-stream")}
-            result = self._http.post("/parse/sync", data=data, files=files)
+            result = self._http.post("/parse/sync", data=data, files=files, headers={"Idempotency-Key": secrets.token_urlsafe(16)})
         response = ParseResponse.from_api(result)
         emit_warnings(response.warnings)
         response.source_file_name = Path(file).name
@@ -129,7 +133,7 @@ class DocumentParser:
         data = build_parse_data(formats or ["md"], element_formats, extract_config)
         with open(file, "rb") as f:
             files = {"file": (file, f, "application/octet-stream")}
-            result = self._http.post("/parse/async", data=data, files=files)
+            result = self._http.post("/parse/async", data=data, files=files, headers={"Idempotency-Key": secrets.token_urlsafe(16)})
         task_id = result.get("data", {}).get("task_id", "")
         warnings = collect_api_warnings(result)
         emit_warnings(warnings)
@@ -206,7 +210,7 @@ class AsyncDocumentParser:
         data = build_parse_data(formats or ["md"], element_formats, extract_config)
         with open(file, "rb") as f:
             files = {"file": (file, f, "application/octet-stream")}
-            result = await self._http.post("/parse/sync", data=data, files=files)
+            result = await self._http.post("/parse/sync", data=data, files=files, headers={"Idempotency-Key": secrets.token_urlsafe(16)})
         response = ParseResponse.from_api(result)
         emit_warnings(response.warnings)
         response.source_file_name = Path(file).name
@@ -266,7 +270,7 @@ class AsyncDocumentParser:
         data = build_parse_data(formats or ["md"], element_formats, extract_config)
         with open(file, "rb") as f:
             files = {"file": (file, f, "application/octet-stream")}
-            result = await self._http.post("/parse/async", data=data, files=files)
+            result = await self._http.post("/parse/async", data=data, files=files, headers={"Idempotency-Key": secrets.token_urlsafe(16)})
         task_id = result.get("data", {}).get("task_id", "")
         warnings = collect_api_warnings(result)
         emit_warnings(warnings)

@@ -278,6 +278,29 @@ CONFIG_SCHEMA: tuple[ConfigEntry, ...] = (
         formatter=_format_default,
         show_when_unset=False,
     ),
+    *(
+        ConfigEntry(
+            key=key,
+            env_var="",
+            option_key=key,
+            default=None,
+            parser=_parse_optional_str,
+            validator=_validate_any,
+            masker=_mask_identity,
+            formatter=_format_default,
+            show_when_unset=False,
+        )
+        for key in (
+            "device_id",
+            "device_label",
+            "session_site",
+            "session_client_id",
+            "api_key_seen_env",
+            "api_key_seen_at_env",
+            "api_key_seen_file",
+            "api_key_seen_at_file",
+        )
+    ),
 )
 
 CONFIG_SCHEMA_BY_KEY = {entry.key: entry for entry in CONFIG_SCHEMA}

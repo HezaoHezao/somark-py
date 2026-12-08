@@ -1,0 +1,282 @@
+"""应用授权会话下的 CLI 命令：解析只带 Bearer、续期、用量、登出、登录的失败路径。无网络。"""
+
+import json
+import re
+import time
+from unittest.mock import patch
+
+import httpx
+import pytest
+from typer.testing import CliRunner
+
+import somark._config as cfgmod
+from somark._config import save_config
+from somark.cli._browser_auth import BrowserAuthError
+from somark.cli._session import SessionStore
+from tests.test_cli_boundaries import _draft
+from tests.test_session_store import _session
+
+runner = CliRunner()
+
+PARSE_OK = {
+    "code": 0,
+    "data": {
+        "task_id": "t1",
+        "metadata": {"page_num": 1},
+        "result": {"outputs": {"markdown": "ok"}},
+    },
+}
+INVALID_TOKEN = {"code": 401, "message": "访问令牌无效", "data": {"reason": "invalid_token"}}
+
+
+def _app():
+    from somark.cli.main import app
+
+    return app
+
+
+def _pdf(tmp_path):
+    path = tmp_path / "a.pdf"
+    path.write_bytes(b"%PDF-1.4\n")
+    return path
+
+
+def _save_session(**overrides):
+    values = dict(
+        access_token="access-1",
+        refresh_token="refresh-1",
+        access_expires_at=time.time() + 3600,
+        configured_at=time.time() + 1000,
+    )
+    values.update(overrides)
+    session = _session(**values)
+    SessionStore().save(session)
+    save_config(session_site=session.site, session_client_id=session.client_id, active_mode="auto")
+    return session
+
+
+def _serve(monkeypatch, handler):
+    real_client = httpx.Client
+
+    def fake_client(*args, **kwargs):
+        return real_client(transport=httpx.MockTransport(handler))
+
+    monkeypatch.setattr(httpx, "Client", fake_client)
+
+
+def test_parse_with_session_sends_only_bearer_and_an_idempotency_key(monkeypatch, tmp_path):
+    _save_session()
+    monkeypatch.setenv("SOMARK_API_KEY", "sk-older-key-0000")  # 本机另有 Key，但配置更早
+    seen = []
+
+    def handler(request: httpx.Request):
+        seen.append(
+            (request.headers.get("authorization"), request.content, request.headers.get("idempotency-key"))
+        )
+        return httpx.Response(200, json=PARSE_OK)
+
+    _serve(monkeypatch, handler)
+    result = runner.invoke(_app(), ["parse", str(_pdf(tmp_path))])
+    assert result.exit_code == 0, result.output
+    assert len(seen) == 1
+    auth, body, idem = seen[0]
+    assert auth == "Bearer access-1"
+    assert b"api_key" not in body and b"sk-older-key-0000" not in body
+    assert re.fullmatch(r"[A-Za-z0-9_-]{16,64}", idem or "")
+    assert "本机另有 API Key" in result.output
+
+
+def test_parse_refreshes_on_invalid_token_and_resends_with_the_same_key(monkeypatch, tmp_path):
+    _save_session()
+    seen = []
+
+    def handler(request: httpx.Request):
+        seen.append((request.headers.get("authorization"), request.headers.get("idempotency-key")))
+        if len(seen) == 1:
+            return httpx.Response(401, json=INVALID_TOKEN)
+        return httpx.Response(200, json=PARSE_OK)
+
+    refreshed = []
+
+    def fake_post(url, body):
+        refreshed.append((url, body["refresh_token"]))
+        return 200, {"code": 0, "data": {"access_token": "access-2", "refresh_token": "refresh-2", "expires_in": 900}}
+
+    _serve(monkeypatch, handler)
+    monkeypatch.setattr("somark.cli._session_http._default_post", fake_post)
+    result = runner.invoke(_app(), ["parse", str(_pdf(tmp_path))])
+    assert result.exit_code == 0, result.output
+    assert [item[0] for item in seen] == ["Bearer access-1", "Bearer access-2"]
+    assert seen[0][1] == seen[1][1]
+    assert refreshed == [("https://somark.cn/api/v2/integration_auth/refresh", "refresh-1")]
+    assert SessionStore().load("cn", "somark-cli").refresh_token == "refresh-2"
+
+
+def test_parse_tells_the_user_to_login_again_when_refresh_is_rejected(monkeypatch, tmp_path):
+    _save_session()
+
+    def handler(request: httpx.Request):
+        return httpx.Response(401, json=INVALID_TOKEN)
+
+    _serve(monkeypatch, handler)
+    monkeypatch.setattr("somark.cli._session_http._default_post", lambda url, body: (401, {"code": 401}))
+    result = runner.invoke(_app(), ["parse", str(_pdf(tmp_path))])
+    assert result.exit_code != 0
+    assert "somark login" in result.output
+
+
+def test_usage_with_session_points_to_the_workbench():
+    _save_session()
+    result = runner.invoke(_app(), ["usage"])
+    assert result.exit_code == 1
+    assert "工作台" in result.output
+
+
+def test_logout_revokes_the_session_then_clears_local_state():
+    _save_session()
+    sent = []
+
+    def fake_revoke(url, body):
+        sent.append((url, body))
+        return 200, {"code": 0, "data": {}}
+
+    with patch("somark.cli.cmd_auth._revoke_post", fake_revoke):
+        result = runner.invoke(_app(), ["logout"])
+    assert result.exit_code == 0, result.output
+    assert sent == [
+        (
+            "https://somark.cn/api/v2/integration_auth/revoke",
+            {"client_id": "somark-cli", "refresh_token": "refresh-1"},
+        )
+    ]
+    assert SessionStore().load("cn", "somark-cli") is None
+    assert "session_site" not in cfgmod.CONFIG_FILE.read_text(encoding="utf-8")
+    assert "撤销未确认" not in result.output
+
+
+def test_logout_still_clears_local_state_when_revoke_is_not_confirmed():
+    _save_session()
+    with patch("somark.cli.cmd_auth._revoke_post", lambda url, body: (0, {})):
+        result = runner.invoke(_app(), ["logout"])
+    assert result.exit_code == 0, result.output
+    assert "服务端撤销未确认" in result.output
+    assert SessionStore().load("cn", "somark-cli") is None
+
+
+def test_login_replaces_and_revokes_the_previous_session():
+    _save_session(refresh_token="old-refresh")
+    revoked = []
+
+    def fake_revoke(url, body):
+        revoked.append(body["refresh_token"])
+        return 200, {"code": 0, "data": {}}
+
+    with patch("somark.cli.cmd_login.run_browser_login", return_value=_draft()), patch(
+        "somark.cli.cmd_login._revoke_post", fake_revoke
+    ):
+        result = runner.invoke(_app(), ["login", "--region", "cn", "--no-open"])
+    assert result.exit_code == 0, result.output
+    assert revoked == ["old-refresh"]
+    assert SessionStore().load("cn", "somark-cli").refresh_token == "refresh-1"
+
+
+def test_login_tells_the_user_when_the_old_session_could_not_be_revoked():
+    _save_session(refresh_token="old-refresh")
+    with patch("somark.cli.cmd_login.run_browser_login", return_value=_draft()), patch(
+        "somark.cli.cmd_login._revoke_post", lambda url, body: (0, {})
+    ):
+        result = runner.invoke(_app(), ["login", "--region", "cn", "--no-open"])
+    assert result.exit_code == 0, result.output
+    assert "上一条应用授权未能在服务端撤销" in result.output
+    assert SessionStore().load("cn", "somark-cli").refresh_token == "refresh-1"
+
+
+def test_login_does_not_switch_when_saving_to_the_credential_store_fails():
+    _save_session(refresh_token="old-refresh")
+    before = cfgmod.CONFIG_FILE.read_text(encoding="utf-8")
+    real_save = SessionStore.save
+
+    def failing_save(self, session):
+        if session.refresh_token == "refresh-1":
+            raise OSError("keyring locked")
+        return real_save(self, session)
+
+    with patch("somark.cli.cmd_login.run_browser_login", return_value=_draft()), patch.object(
+        SessionStore, "save", failing_save
+    ), patch("somark.cli.cmd_login._revoke_post", lambda url, body: pytest.fail("must not revoke the old one")):
+        result = runner.invoke(_app(), ["login", "--region", "cn", "--no-open"])
+    assert result.exit_code == 1
+    assert "无法保存到系统凭据库" in result.output
+    assert SessionStore().load("cn", "somark-cli").refresh_token == "old-refresh"
+    assert cfgmod.CONFIG_FILE.read_text(encoding="utf-8") == before
+
+
+def test_login_saves_a_local_device_id_but_does_not_send_it():
+    with patch("somark.cli.cmd_login.run_browser_login", return_value=_draft()) as started:
+        result = runner.invoke(_app(), ["login", "--region", "cn", "--no-open"])
+    assert result.exit_code == 0, result.output
+    device_id = started.call_args.kwargs["device_id"]
+    assert re.fullmatch(r"[0-9a-f]{32}", device_id)
+    assert f'device_id = "{device_id}"' in cfgmod.CONFIG_FILE.read_text(encoding="utf-8")
+
+    # 第二次登录沿用同一个编号
+    with patch("somark.cli.cmd_login.run_browser_login", return_value=_draft()) as again:
+        runner.invoke(_app(), ["login", "--region", "cn", "--no-open"])
+    assert again.call_args.kwargs["device_id"] == device_id
+
+
+def test_failed_login_leaves_no_device_id_behind():
+    with patch("somark.cli.cmd_login.run_browser_login", side_effect=BrowserAuthError("nope")):
+        result = runner.invoke(_app(), ["login", "--region", "cn", "--no-open"])
+    assert result.exit_code == 1
+    assert not cfgmod.CONFIG_FILE.exists()
+
+
+def test_status_with_both_credentials_shows_which_is_used_and_when():
+    _save_session()  # 会话更新（配置时间在未来）
+    with patch.dict("os.environ", {"SOMARK_API_KEY": "sk-abcdefghijkl"}):
+        result = runner.invoke(_app(), ["auth", "status"])
+        as_json = runner.invoke(_app(), ["auth", "status", "--output", "json"])
+    assert result.exit_code == 0, result.output
+    lines = result.output.splitlines()
+    assert "当前请求会使用：应用授权" in lines
+    assert any(line.startswith("应用授权：项目 默认项目（prj_123），配置于") and line.endswith("使用中") for line in lines)
+    key_line = next(line for line in lines if line.startswith("API Key："))
+    assert "sk-a...ijkl" in key_line and "来自环境变量" in key_line and key_line.endswith("未使用")
+    assert "sk-abcdefghijkl" not in result.output
+
+    payload = json.loads(as_json.stdout.strip())
+    assert payload["credential"] == "session"
+    assert payload["api_key_masked"] == "sk-a...ijkl"
+    assert payload["api_key_source"] == "env"
+    assert payload["session_configured_at"] > payload["api_key_configured_at"]
+    assert "sk-abcdefghijkl" not in as_json.stdout
+
+
+def test_status_flips_to_the_api_key_when_it_is_configured_later():
+    _save_session(configured_at=10.0)
+    with patch.dict("os.environ", {"SOMARK_API_KEY": "sk-abcdefghijkl"}):
+        result = runner.invoke(_app(), ["auth", "status"])
+    lines = result.output.splitlines()
+    assert "当前请求会使用：API Key" in lines
+    assert next(line for line in lines if line.startswith("应用授权：")).endswith("未使用")
+    assert next(line for line in lines if line.startswith("API Key：")).endswith("使用中")
+
+
+def test_status_with_only_a_session_prints_only_that_one(monkeypatch):
+    _save_session()
+    result = runner.invoke(_app(), ["auth", "status"])
+    assert result.exit_code == 0, result.output
+    assert "API Key" not in result.output
+    assert "当前请求会使用" not in result.output
+    assert "应用授权：项目 默认项目（prj_123）" in result.output
+
+
+def test_status_is_english_in_a_foreign_locale(monkeypatch):
+    monkeypatch.setenv("SOMARK_LANG", "en")
+    _save_session()
+    monkeypatch.setenv("SOMARK_API_KEY", "sk-abcdefghijkl")
+    result = runner.invoke(_app(), ["auth", "status"])
+    assert "This command will use: application authorization" in result.output
+    assert "Application authorization: project 默认项目 (prj_123)" in result.output
+    assert "from environment, unused" in result.output

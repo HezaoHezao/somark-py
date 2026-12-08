@@ -5,6 +5,7 @@ from typing import Optional, Any, Dict
 import httpx
 
 from somark._exceptions import (
+    SessionExpired,
     raise_for_code,
     AuthenticationError,
     ConnectionError,
@@ -16,6 +17,45 @@ from somark._exceptions import (
 # Codes that trigger automatic retry
 RETRY_CODES = {1101, 1124}
 RETRY_HTTP_STATUSES = {500, 502, 503, 504}
+
+
+def _payload_of(response: httpx.Response) -> Dict[str, Any]:
+    try:
+        parsed = response.json()
+    except ValueError:
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
+
+
+def _reason_of(response: httpx.Response) -> Optional[str]:
+    data = _payload_of(response).get("data")
+    reason = data.get("reason") if isinstance(data, dict) else None
+    return str(reason) if reason else None
+
+
+def _is_expired_token(response: httpx.Response) -> bool:
+    """只有服务端明确说访问令牌失效，才值得刷新后重试。其他 401 不重试。"""
+    return response.status_code == 401 and _reason_of(response) == "invalid_token"
+
+
+def _expired_message(client) -> str:
+    supplier = getattr(client, "expired_message", None)
+    if callable(supplier):
+        return str(supplier())
+    return "The application authorization is no longer valid. Run somark login again."
+
+
+def _raise_client_error(response: httpx.Response) -> None:
+    payload = _payload_of(response)
+    data = payload.get("data")
+    reason = data.get("reason") if isinstance(data, dict) else None
+    message = payload.get("message") or payload.get("msg") or f"HTTP {response.status_code}"
+    code = payload.get("code", response.status_code)
+    try:
+        code = int(code)
+    except (TypeError, ValueError):
+        code = response.status_code
+    raise APIError(str(message), code=code, status_code=response.status_code, reason=str(reason) if reason else None)
 
 
 class HttpClient:
@@ -33,9 +73,23 @@ class HttpClient:
         self.max_retries = max_retries
         self._client = http_client or httpx.Client(timeout=timeout)
         self._own_client = http_client is None
+        self.bearer_supplier = None
+        self.recover_auth = None
+        self.expired_message = None
 
-    def _build_data(self, data: Dict[str, Any]) -> Dict[str, Any]:
+    def _bearer(self, explicit: Optional[str]) -> Optional[str]:
+        if explicit:
+            return explicit
+        supplier = self.bearer_supplier
+        if supplier is None:
+            return None
+        token = supplier()
+        return str(token) if token else None
+
+    def _form(self, data: Dict[str, Any], bearer: Optional[str]) -> Dict[str, Any]:
         result = dict(data)
+        if bearer:
+            return result
         if self.api_key:
             result["api_key"] = self.api_key
         return result
@@ -45,16 +99,36 @@ class HttpClient:
         path: str,
         data: Optional[Dict[str, Any]] = None,
         files: Optional[Dict[str, Any]] = None,
+        headers: Optional[Dict[str, str]] = None,
+        bearer: Optional[str] = None,
     ) -> dict:
         url = self.base_url + path
-        form_data = self._build_data(data or {})
+        request_headers = dict(headers or {})
         last_exc = None
-        for attempt in range(self.max_retries + 1):
+        recovered = False
+        attempt = -1
+        while attempt < self.max_retries:
+            attempt += 1
+            token = self._bearer(bearer)
+            if token:
+                request_headers["Authorization"] = f"Bearer {token}"
+            else:
+                request_headers.pop("Authorization", None)
+            form_data = self._form(data or {}, token)
             try:
                 if files:
-                    response = self._client.post(url, data=form_data, files=files)
+                    response = self._client.post(url, data=form_data, files=files, headers=request_headers)
                 else:
-                    response = self._client.post(url, data=form_data)
+                    response = self._client.post(url, data=form_data, headers=request_headers)
+                if self.recover_auth and _is_expired_token(response):
+                    if recovered:
+                        raise SessionExpired(_expired_message(self))
+                    recovered = True
+                    self.recover_auth()
+                    attempt -= 1  # 续期后的重发不占重试次数；Idempotency-Key 沿用同一份 headers
+                    continue
+                if 400 <= response.status_code <= 499:
+                    _raise_client_error(response)
                 if response.status_code in RETRY_HTTP_STATUSES and attempt < self.max_retries:
                     time.sleep(2 ** attempt)
                     continue
@@ -105,9 +179,23 @@ class AsyncHttpClient:
         self.max_retries = max_retries
         self._client = http_client or httpx.AsyncClient(timeout=timeout)
         self._own_client = http_client is None
+        self.bearer_supplier = None
+        self.recover_auth = None
+        self.expired_message = None
 
-    def _build_data(self, data: Dict[str, Any]) -> Dict[str, Any]:
+    def _bearer(self, explicit: Optional[str]) -> Optional[str]:
+        if explicit:
+            return explicit
+        supplier = self.bearer_supplier
+        if supplier is None:
+            return None
+        token = supplier()
+        return str(token) if token else None
+
+    def _form(self, data: Dict[str, Any], bearer: Optional[str]) -> Dict[str, Any]:
         result = dict(data)
+        if bearer:
+            return result
         if self.api_key:
             result["api_key"] = self.api_key
         return result
@@ -117,17 +205,37 @@ class AsyncHttpClient:
         path: str,
         data: Optional[Dict[str, Any]] = None,
         files: Optional[Dict[str, Any]] = None,
+        headers: Optional[Dict[str, str]] = None,
+        bearer: Optional[str] = None,
     ) -> dict:
         import asyncio
         url = self.base_url + path
-        form_data = self._build_data(data or {})
+        request_headers = dict(headers or {})
         last_exc = None
-        for attempt in range(self.max_retries + 1):
+        recovered = False
+        attempt = -1
+        while attempt < self.max_retries:
+            attempt += 1
+            token = self._bearer(bearer)
+            if token:
+                request_headers["Authorization"] = f"Bearer {token}"
+            else:
+                request_headers.pop("Authorization", None)
+            form_data = self._form(data or {}, token)
             try:
                 if files:
-                    response = await self._client.post(url, data=form_data, files=files)
+                    response = await self._client.post(url, data=form_data, files=files, headers=request_headers)
                 else:
-                    response = await self._client.post(url, data=form_data)
+                    response = await self._client.post(url, data=form_data, headers=request_headers)
+                if self.recover_auth and _is_expired_token(response):
+                    if recovered:
+                        raise SessionExpired(_expired_message(self))
+                    recovered = True
+                    self.recover_auth()
+                    attempt -= 1  # 续期后的重发不占重试次数；Idempotency-Key 沿用同一份 headers
+                    continue
+                if 400 <= response.status_code <= 499:
+                    _raise_client_error(response)
                 if response.status_code in RETRY_HTTP_STATUSES and attempt < self.max_retries:
                     await asyncio.sleep(2 ** attempt)
                     continue
@@ -148,7 +256,7 @@ class AsyncHttpClient:
                 last_exc = TimeoutError(str(e))
                 if attempt < self.max_retries:
                     await asyncio.sleep(2 ** attempt)
-            except Exception:
+            except (AuthenticationError, APIError):
                 raise
         raise last_exc or APIError("Request failed after retries")
 

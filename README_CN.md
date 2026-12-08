@@ -17,14 +17,16 @@ pip install somark
 ## CLI
 
 ```bash
+somark login
 somark login --region cn
 somark login --region ai
+somark login --api-key sk-...
 somark use auto
 somark use oxr
 somark auth status
 ```
 
-`login --region` 打开对应官网的浏览器授权页，并把 API 档存成 `auto`。`use` 在 `auto`（官网 API）、`oxr`、`private` 之间切换。`auth status` 查看当前档是否可用。
+`login` 打开浏览器。不带 `--region` 时按本机语言选站（中文环境走国内站，其他走国外站），提示语言同样跟随本机，输出里会告诉你怎么切换站点。可用 `SOMARK_LANG=zh|en` 强制指定。确认项目后，CLI 把这次会话放进系统凭据库。`login --api-key` 不打开浏览器，导入已有 Key。两样都在时，后配置的优先。`use` 在 `auto`（官网 API）、`oxr`、`private` 之间切换。`auth status` 查看当前档是否可用。
 
 ## 文档
 
@@ -35,7 +37,7 @@ somark auth status
 ## 环境要求
 
 - Python 3.10+
-- 远程解析和用量查询需要 SoMark API Key
+- 远程解析需要应用授权会话，或一把 SoMark API Key。`somark usage` 需要 API Key；使用应用授权会话时，请到工作台查看用量
 - 本地 PDF 工具与 SoMarkDown 预览不需要 API Key
 
 ## 许可证

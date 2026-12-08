@@ -31,6 +31,15 @@ class InvalidParamError(SoMarkError):
 class APIError(SoMarkError):
     """Raised for other non-zero API codes."""
 
+    def __init__(self, message: str = "", code: int = -1, status_code: int | None = None, reason: str | None = None):
+        super().__init__(message, code=code)
+        self.status_code = status_code
+        self.reason = reason
+
+
+class SessionExpired(SoMarkError):
+    """应用会话已撤销或无法刷新。"""
+
 class ConnectionError(SoMarkError):
     """Raised when network connection fails."""
 

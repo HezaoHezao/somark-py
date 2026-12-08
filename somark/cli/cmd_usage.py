@@ -3,6 +3,7 @@ import json
 import typer
 from typing import Optional
 from somark._exceptions import SoMarkError
+from somark.cli._locale import tr
 from somark.cli._output import print_error, print_usage_table
 import somark.cli._runtime as runtime
 
@@ -10,6 +11,15 @@ import somark.cli._runtime as runtime
 def usage(
     format: str = typer.Option("table", "--format", help="Output format: text|json|table"),
 ):
+    choice = runtime.current_choice()
+    if choice.kind == "session" and not runtime.api_key:
+        print_error(
+            tr(
+                "应用授权的用量请在工作台查看",
+                "Usage for application authorization is shown in the workbench.",
+            )
+        )
+        raise typer.Exit(1)
     client = runtime.make_client()
     try:
         u = client.usage.get()

@@ -22,7 +22,9 @@ from somark._config import (
     resolve_config,
 )
 from somark._exceptions import AuthenticationError, FileTooLargeError, UnsupportedFileError
-from somark.cli._browser_auth import BrowserAuthError
+from somark.cli._browser_auth import BrowserAuthError, SessionDraft
+from somark.cli._session import SessionStore
+from tests.test_session_store import MemoryKeyring
 
 runner = CliRunner()
 ENV_KEYS = (
@@ -113,45 +115,99 @@ def test_fresh_parse_is_blocked_before_http(isolated, tmp_path):
     assert cfg["api_key"] is None
 
 
+def _draft(base="https://somark.cn/api/v1"):
+    return SessionDraft(
+        access_token="access-1",
+        refresh_token="refresh-1",
+        expires_in=900,
+        session_expires_at="2026-12-31T00:00:00Z",
+        session_id=41,
+        account_label="user@example.com",
+        project_id="prj_123",
+        project_name="默认项目",
+        base_url=base,
+    )
+
+
 def test_login_no_open_saves_browser_credentials(isolated):
-    with patch(
-        "somark.cli.cmd_login.run_browser_login",
-        return_value={"api_key": "sk-browser", "base_url": "https://somark.cn/api/v1"},
-    ) as started:
+    store = SessionStore(MemoryKeyring())
+    with patch("somark.cli.cmd_login.run_browser_login", return_value=_draft()) as started, patch(
+        "somark.cli.cmd_login.SessionStore", return_value=store
+    ):
         result = runner.invoke(_app(), ["login", "--region", "cn", "--no-open"])
     assert result.exit_code == 0, result.output
-    assert "active_mode=auto" in result.output
+    assert "已登录" in result.output
+    assert "prj_123" in result.output
     started.assert_called_once()
     assert started.call_args.kwargs["client_id"] == "somark-cli"
     assert started.call_args.kwargs["origin"] == "https://somark.cn"
+    assert "device_label" in started.call_args.kwargs
     cfg = resolve_config()
     assert cfg["active_mode"] == "auto"
-    assert cfg["base_url"] == "https://somark.cn/api/v1"
-    assert cfg["api_key"] == "sk-browser"
+    saved = _read_config(isolated)
+    assert 'base_url = "https://somark.cn/api/v1"' in saved
+    assert "api_key" not in saved
+    assert 'session_site = "cn"' in saved
+    assert store.load("cn", "somark-cli").access_token == "access-1"
+    assert "access-1" not in saved
 
 
 def test_login_region_ai_uses_global_origin(isolated):
+    store = SessionStore(MemoryKeyring())
     with patch(
         "somark.cli.cmd_login.run_browser_login",
-        return_value={"api_key": "sk-ai", "base_url": "https://somark.ai/api/v1"},
-    ) as started:
+        return_value=_draft("https://somark.ai/api/v1"),
+    ) as started, patch("somark.cli.cmd_login.SessionStore", return_value=store):
         result = runner.invoke(_app(), ["login", "--region", "ai", "--no-open"])
     assert result.exit_code == 0, result.output
     assert started.call_args.kwargs["origin"] == "https://somark.ai"
+    assert store.load("ai", "somark-cli").base_url == "https://somark.ai/api/v1"
 
 
-def test_login_without_region_fails_when_not_interactive(isolated):
-    result = runner.invoke(_app(), ["login", "--no-open"])
-    assert result.exit_code == 1, result.output
-    assert "--region cn or --region ai" in result.output
-    assert not (isolated / "config.toml").exists()
+def test_login_without_region_uses_cn_in_chinese_locale_and_shows_switch_hint(isolated):
+    store = SessionStore(MemoryKeyring())
+    with patch("somark.cli.cmd_login.run_browser_login", return_value=_draft()) as started, patch(
+        "somark.cli.cmd_login.SessionStore", return_value=store
+    ):
+        result = runner.invoke(_app(), ["login", "--no-open"])
+    assert result.exit_code == 0, result.output
+    assert started.call_args.kwargs["origin"] == "https://somark.cn"
+    assert "已按本机语言环境选择国内站" in result.output
+    assert "somark login --region ai" in result.output
+
+
+def test_login_without_region_uses_global_site_and_english_in_foreign_locale(isolated, monkeypatch):
+    monkeypatch.setenv("SOMARK_LANG", "en")
+    store = SessionStore(MemoryKeyring())
+    with patch(
+        "somark.cli.cmd_login.run_browser_login", return_value=_draft("https://somark.ai/api/v1")
+    ) as started, patch("somark.cli.cmd_login.SessionStore", return_value=store):
+        result = runner.invoke(_app(), ["login", "--no-open"])
+    assert result.exit_code == 0, result.output
+    assert started.call_args.kwargs["origin"] == "https://somark.ai"
+    assert "Using the global site (https://somark.ai)" in result.output
+    assert "somark login --region cn" in result.output
+    assert "Logged in" in result.output
+    assert "已登录" not in result.output
+
+
+def test_explicit_region_overrides_locale_and_skips_hint(isolated, monkeypatch):
+    monkeypatch.setenv("SOMARK_LANG", "en")
+    store = SessionStore(MemoryKeyring())
+    with patch("somark.cli.cmd_login.run_browser_login", return_value=_draft()) as started, patch(
+        "somark.cli.cmd_login.SessionStore", return_value=store
+    ):
+        result = runner.invoke(_app(), ["login", "--region", "cn", "--no-open"])
+    assert result.exit_code == 0, result.output
+    assert started.call_args.kwargs["origin"] == "https://somark.cn"
+    assert "chosen from this machine's language" not in result.output
 
 
 def test_workbuddy_profile_uses_workbuddy_client(isolated):
-    with patch(
-        "somark.cli.cmd_login.run_browser_login",
-        return_value={"api_key": "sk-wb", "base_url": "https://somark.cn/api/v1"},
-    ) as started:
+    store = SessionStore(MemoryKeyring())
+    with patch("somark.cli.cmd_login.run_browser_login", return_value=_draft()) as started, patch(
+        "somark.cli.cmd_login.SessionStore", return_value=store
+    ):
         result = runner.invoke(_app(), ["--profile", "workbuddy", "login", "--region", "cn", "--no-open"])
     assert result.exit_code == 0, result.output
     assert started.call_args.kwargs["client_id"] == "somark-workbuddy-cli"
@@ -209,6 +265,21 @@ def test_use_oxr_then_parse_small_pdf(isolated, tmp_path):
     mock_client.parser.parse.assert_called_once()
 
 
+def test_auth_status_is_ready_with_session_and_no_api_key(isolated):
+    store = SessionStore(MemoryKeyring())
+    with patch("somark.cli.cmd_login.run_browser_login", return_value=_draft()), patch(
+        "somark.cli.cmd_login.SessionStore", return_value=store
+    ):
+        assert runner.invoke(_app(), ["login", "--region", "cn", "--no-open"]).exit_code == 0
+    with patch("somark.cli._runtime.SessionStore", return_value=store):
+        status = runner.invoke(_app(), ["auth", "status", "--output", "json"])
+    payload = json.loads(status.stdout.strip())
+    assert status.exit_code == 0, status.output
+    assert payload["logged_in"] is True
+    assert payload["credential"] == "session"
+    assert payload["project_id"] == "prj_123"
+
+
 def test_auth_status_json_and_logout(isolated):
     _write_config(
         isolated,
@@ -250,11 +321,10 @@ def test_use_lists_modes_and_api_alias_means_auto(isolated):
 # --- credential boundaries ------------------------------------------------------
 
 
-def test_official_login_rejects_pasted_keys_and_writes_nothing(isolated):
+def test_official_login_imports_an_existing_key(isolated):
     result = runner.invoke(_app(), ["login", "--no-open", "--api-key", "sk-old"])
-    assert result.exit_code == 1, result.output
-    assert "浏览器授权" in result.output
-    assert not (isolated / "config.toml").exists()
+    assert result.exit_code == 0, result.output
+    assert 'api_key = "sk-old"' in _read_config(isolated)
 
 
 def test_browser_login_failure_does_not_save(isolated):
