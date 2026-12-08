@@ -39,7 +39,10 @@ class Session:
     configured_at: float
 
     def dump(self) -> str:
-        return json.dumps(asdict(self), separators=(",", ":"))
+        # Windows 凭据管理器单条上限 2560 字节（UTF-16，约 1280 个字符）。默认的
+        # ensure_ascii 会把每个汉字转义成 6 个字符，项目名稍长就超限，
+        # 表现为"授权成功但保存失败"。保留原字符，一个汉字只占一个字符。
+        return json.dumps(asdict(self), separators=(",", ":"), ensure_ascii=False)
 
     @classmethod
     def load_json(cls, raw: str) -> Optional["Session"]:

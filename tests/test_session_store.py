@@ -130,3 +130,52 @@ def test_deleting_a_missing_entry_is_not_an_error():
             raise PasswordDeleteError("not found")
 
     SessionStore(Missing()).delete("cn", "somark-cli")
+
+
+# Windows 凭据管理器单条上限：2560 字节 UTF-16，即 1280 个字符；留出余量按 1200 算
+_WINDOWS_CREDENTIAL_CHARS = 1200
+
+
+def _realistic_jwt() -> str:
+    """和后端 issue_access_token 同样的声明，长度接近真实访问令牌。"""
+    import base64
+    import json
+
+    def part(obj):
+        return base64.urlsafe_b64encode(json.dumps(obj, separators=(",", ":")).encode()).rstrip(b"=").decode()
+
+    claims = {
+        "sub": "1234567",
+        "aud": "somark-integration",
+        "sid": 987654,
+        "project_id": "prj_abcdefghijklmnop",
+        "client_id": "somark-workbuddy-cli",
+        "site": "cn",
+        "jti": "0123456789abcdef",
+        "iat": 1765000000,
+        "exp": 1765000900,
+    }
+    return part({"alg": "HS256", "typ": "JWT"}) + "." + part(claims) + "." + "s" * 43
+
+
+def test_dump_keeps_chinese_and_fits_the_windows_credential_limit():
+    session = _session(
+        client_id="somark-workbuddy-cli",
+        project_name="财务部" * 30,  # 90 个汉字的项目名
+        account_label="a.very.long.email.address@company-example.com",
+        access_token=_realistic_jwt(),
+        refresh_token="r" * 43,
+    )
+    raw = session.dump()
+    assert "财务部" in raw and "\\u" not in raw
+    assert len(raw) <= _WINDOWS_CREDENTIAL_CHARS
+    assert Session.load_json(raw).project_name == "财务部" * 30
+
+
+def test_records_written_with_escaped_unicode_still_load():
+    import json
+    from dataclasses import asdict
+
+    old_format = json.dumps(asdict(_session(project_name="默认项目")), separators=(",", ":"))
+    assert "\\u" in old_format
+    assert Session.load_json(old_format).project_name == "默认项目"
