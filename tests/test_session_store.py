@@ -27,7 +27,7 @@ def _session(**overrides):
         access_token="a",
         refresh_token="r",
         access_expires_at=1_000_000_000.0,
-        session_expires_at=1_000_000_100.0,
+        session_expires_at=4_102_444_800.0,  # 2100-01-01，测试里的会话默认未到期
         configured_at=10.0,
     )
     values.update(overrides)

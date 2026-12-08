@@ -386,3 +386,48 @@ def test_base_url_on_the_same_origin_keeps_using_the_session(monkeypatch, tmp_pa
     result = runner.invoke(_app(), ["--base-url", "https://somark.cn/api/v2", "parse", str(_pdf(tmp_path))])
     assert result.exit_code == 0, result.output
     assert seen == [("https://somark.cn/api/v2/parse/sync", "Bearer access-1")]
+
+
+def test_naive_session_expiry_from_the_backend_is_read_as_utc():
+    """后端 token_pair 的 session_expires_at 是不带时区的 UTC；不能按本机时区理解。"""
+    from datetime import datetime, timezone
+
+    from somark.cli.cmd_login import _epoch
+
+    expected = datetime(2027, 1, 6, 10, 0, 0, 123456, tzinfo=timezone.utc).timestamp()
+    assert _epoch("2027-01-06T10:00:00.123456") == expected
+    assert _epoch("2027-01-06T10:00:00.123456Z") == expected
+    assert _epoch("2027-01-06T18:00:00.123456+08:00") == expected
+
+
+def test_unreadable_session_expiry_does_not_break_a_finished_login():
+    from somark.cli.cmd_login import _epoch
+
+    now = time.time()
+    value = _epoch("not-a-date")
+    assert now + 29 * 24 * 3600 < value < now + 31 * 24 * 3600
+
+
+def test_session_past_its_30_day_limit_counts_as_logged_out():
+    _save_session(session_expires_at=time.time() - 60)
+    result = runner.invoke(_app(), ["auth", "status", "--output", "json"])
+    payload = json.loads(result.stdout)
+    assert result.exit_code == 1
+    assert payload["logged_in"] is False
+    assert payload["credential"] == "none"
+
+
+def test_expired_session_falls_back_to_the_api_key_for_parse(monkeypatch, tmp_path):
+    _save_session(session_expires_at=time.time() - 60)
+    monkeypatch.setenv("SOMARK_API_KEY", "sk-env-key-123456")
+    seen = []
+
+    def handler(request: httpx.Request):
+        seen.append((request.url.path, request.headers.get("authorization"), request.content))
+        return httpx.Response(200, json=PARSE_OK)
+
+    _serve(monkeypatch, handler)
+    result = runner.invoke(_app(), ["parse", str(_pdf(tmp_path))])
+    assert result.exit_code == 0, result.output
+    assert [path for path, _a, _b in seen] == ["/api/v1/parse/sync"]  # 没有先去请求一次注定失败的刷新
+    assert seen[0][1] is None and b"sk-env-key-123456" in seen[0][2]

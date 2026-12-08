@@ -39,9 +39,13 @@ def load_saved_session() -> Optional[Session]:
     if not site or not client_id:
         return None
     try:
-        return SessionStore().load(str(site), str(client_id))
+        session = SessionStore().load(str(site), str(client_id))
     except SessionStoreError:
         return None
+    if session is not None and session.session_expires_at <= time.time():
+        # 30 天绝对上限已过，刷新必然被拒：当作没有会话，status 不再报已登录，有 Key 时直接用 Key
+        return None
+    return session
 
 
 @dataclass(frozen=True)

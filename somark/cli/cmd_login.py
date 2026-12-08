@@ -3,7 +3,7 @@ from __future__ import annotations
 import os
 import sys
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional
 from urllib.parse import urlparse
 
@@ -95,11 +95,23 @@ def _site_for_origin(origin: str) -> str:
     return "cn"
 
 
+_SESSION_LIFETIME_SECONDS = 30 * 24 * 3600
+
+
 def _epoch(value: str) -> float:
+    """会话到期时间。后端 token_pair 返回的是不带时区的 UTC（isoformat 无 Z），
+    不能按本机时区理解，否则东八区会早 8 小时。认不出的格式按 30 天兜底，不能因为
+    这个字段让一次已经成功的授权在保存前抛错。"""
     text = (value or "").strip()
     if not text:
-        return time.time() + 30 * 24 * 3600
-    return datetime.fromisoformat(text.replace("Z", "+00:00")).timestamp()
+        return time.time() + _SESSION_LIFETIME_SECONDS
+    try:
+        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return time.time() + _SESSION_LIFETIME_SECONDS
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.timestamp()
 
 
 def _revoke_post(url: str, body: dict):
