@@ -37,6 +37,13 @@ class APIError(SoMarkError):
         self.reason = reason
 
 
+class CredentialRejected(APIError, AuthenticationError):
+    """解析入口以 HTTP 401/403 拒绝了这次请求的凭证（带 data.reason）。
+
+    同时是 APIError（保留 status_code / reason）和 AuthenticationError（CLI 按鉴权错误给退出码）。
+    """
+
+
 class SessionExpired(AuthenticationError):
     """应用会话已撤销或无法刷新。属于鉴权失败，CLI 按鉴权错误给退出码。"""
 

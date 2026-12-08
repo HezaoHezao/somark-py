@@ -10,6 +10,8 @@ from somark._exceptions import (
     ParseFailedError,
     InvalidParamError,
     APIError,
+    CredentialRejected,
+    SessionExpired,
     ConnectionError,
     TimeoutError,
 )
@@ -33,7 +35,7 @@ __all__ = [
     "SoMark", "AsyncSoMark",
     "DocumentParser", "AsyncDocumentParser", "UsageClient", "AsyncUsageClient",
     "PDFProcessor", "SoMarkDownPreview",
-    "SoMarkError", "AuthenticationError", "InsufficientBalanceError",
+    "SoMarkError", "AuthenticationError", "CredentialRejected", "SessionExpired", "InsufficientBalanceError",
     "RateLimitError", "UnsupportedFileError", "FileTooLargeError",
     "ParseTimeoutError", "ParseFailedError", "InvalidParamError", "APIError",
     "ConnectionError", "TimeoutError",

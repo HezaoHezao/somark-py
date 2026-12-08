@@ -5,6 +5,7 @@ from typing import Optional, Any, Dict
 import httpx
 
 from somark._exceptions import (
+    CredentialRejected,
     SessionExpired,
     raise_for_code,
     AuthenticationError,
@@ -51,17 +52,45 @@ def _expired_message(client) -> str:
     return "The application authorization is no longer valid. Run somark login again."
 
 
+# 后端 parse_access 的拒绝原因。后端文案偏短，这里补一句用户能照做的下一步。
+_REASON_HINTS = {
+    "key_without_project": (
+        "这个 API Key 还没有绑定项目，请到工作台为它选择项目后重试",
+        "This API key is not bound to a project. Choose a project for it in the workbench, then retry.",
+    ),
+    "project_unavailable": (
+        "凭证所属的项目已不可用（可能已删除），请换一个 Key，或重新运行 somark login 选择项目",
+        "The credential's project is no longer available. Use another key, or run somark login and choose a project.",
+    ),
+    "multiple_credentials": (
+        "一次请求只能使用一种凭证（API Key 或应用授权）",
+        "A request can carry only one credential (API key or application authorization).",
+    ),
+}
+
+
+def _hint(reason: Optional[str]) -> Optional[str]:
+    pair = _REASON_HINTS.get(reason or "")
+    if pair is None:
+        return None
+    from somark.cli._locale import is_english  # 只依赖标准库，与 CLI 其余提示同一套语言判断
+
+    return pair[1] if is_english() else pair[0]
+
+
 def _raise_client_error(response: httpx.Response) -> None:
     payload = _payload_of(response)
     data = payload.get("data")
     reason = data.get("reason") if isinstance(data, dict) else None
-    message = payload.get("message") or payload.get("msg") or f"HTTP {response.status_code}"
+    reason = str(reason) if reason else None
+    message = _hint(reason) or payload.get("message") or payload.get("msg") or f"HTTP {response.status_code}"
     code = payload.get("code", response.status_code)
     try:
         code = int(code)
     except (TypeError, ValueError):
         code = response.status_code
-    raise APIError(str(message), code=code, status_code=response.status_code, reason=str(reason) if reason else None)
+    error_class = CredentialRejected if response.status_code in (401, 403) else APIError
+    raise error_class(str(message), code=code, status_code=response.status_code, reason=reason)
 
 
 class HttpClient:
