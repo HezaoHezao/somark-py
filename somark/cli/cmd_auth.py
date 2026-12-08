@@ -14,6 +14,7 @@ from somark._config import (
     save_config,
 )
 from somark.cli._output import console, print_error, print_success
+from somark.cli._browser_auth import BrowserAuthError
 from somark.cli._help import HELP_CONTEXT_SETTINGS
 from somark.cli._credential_choice import mask_key, status_lines
 from somark.cli._locale import is_english, tr
@@ -92,16 +93,24 @@ def logout():
     session = runtime.load_saved_session()
     if session is not None:
         try:
-            store = SessionStore()
             confirmed = revoke(origin_for_site(session.site), session, _revoke_post)
-            store.delete(session.site, session.client_id)
-        except SessionStoreError:
+        except BrowserAuthError:
             confirmed = False
         if not confirmed:
             console.print(
                 tr(
                     "服务端撤销未确认，请到工作台撤销",
                     "Server-side revocation was not confirmed. Revoke it in the workbench.",
+                )
+            )
+        try:
+            SessionStore().delete(session.site, session.client_id)
+        except SessionStoreError:
+            # 下面会清掉 session_site，CLI 不会再读这条记录；只是凭据库里还留着
+            console.print(
+                tr(
+                    "本机凭据库里的会话记录没能删除，CLI 之后不会再使用它",
+                    "The session could not be removed from the system credential store. The CLI will not use it again.",
                 )
             )
     clear_config(

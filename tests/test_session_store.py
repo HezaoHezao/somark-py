@@ -74,3 +74,59 @@ def test_seen_api_key_time_changes_only_when_the_value_changes():
     assert first == again == 10
     assert changed == 30
     assert "sk-one" not in state.values()
+
+
+class BrokenKeyring:
+    """模拟凭据库被锁或没有后端：每个操作都抛 keyring 自己的异常。"""
+
+    def get_password(self, service, user):
+        from keyring.errors import KeyringLocked
+
+        raise KeyringLocked("locked")
+
+    def set_password(self, service, user, password):
+        from keyring.errors import NoKeyringError
+
+        raise NoKeyringError("no backend")
+
+    def delete_password(self, service, user):
+        from keyring.errors import KeyringLocked
+
+        raise KeyringLocked("locked")
+
+
+def test_fail_null_and_empty_chainer_backends_count_as_unavailable(monkeypatch):
+    from keyring.backends import chainer, fail, null
+
+    from somark.cli._session import _usable
+
+    assert _usable(fail.Keyring()) is False
+    assert _usable(null.Keyring()) is False
+    monkeypatch.setattr(chainer.ChainerBackend, "backends", [])
+    assert _usable(chainer.ChainerBackend()) is False
+    assert _usable(MemoryKeyring()) is True
+
+
+def test_keyring_errors_become_session_store_errors():
+    store = SessionStore(BrokenKeyring())
+    for call in (
+        lambda: store.load("cn", "somark-cli"),
+        lambda: store.save(_session()),
+        lambda: store.delete("cn", "somark-cli"),
+    ):
+        try:
+            call()
+        except SessionStoreError as exc:
+            assert "系统凭据库不可用" in str(exc)
+        else:
+            raise AssertionError("expected SessionStoreError")
+
+
+def test_deleting_a_missing_entry_is_not_an_error():
+    from keyring.errors import PasswordDeleteError
+
+    class Missing(MemoryKeyring):
+        def delete_password(self, service, user):
+            raise PasswordDeleteError("not found")
+
+    SessionStore(Missing()).delete("cn", "somark-cli")

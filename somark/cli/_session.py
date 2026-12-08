@@ -70,15 +70,47 @@ class Session:
             return None
 
 
+def _usable(backend) -> bool:
+    """keyring 找不到可用后端时不会报错，而是退到 fail.Keyring（读写都抛 NoKeyringError）、
+    丢弃一切写入的 null.Keyring，或者一个没有任何子后端的 ChainerBackend。都按"凭据库不可用"处理。"""
+    try:
+        from keyring.backends import chainer, fail, null
+    except Exception:
+        return True
+    if isinstance(backend, (fail.Keyring, null.Keyring)):
+        return False
+    if isinstance(backend, chainer.ChainerBackend):
+        try:
+            return len(backend.backends) > 0
+        except Exception:
+            return False
+    return True
+
+
 def _open_keyring() -> Optional[KeyringBackend]:
     try:
         import keyring
     except Exception:
         return None
     try:
-        return keyring.get_keyring()
+        backend = keyring.get_keyring()
     except Exception:
         return None
+    return backend if _usable(backend) else None
+
+
+def _unavailable(exc: BaseException) -> "SessionStoreError":
+    detail = str(exc).strip()
+    base = tr("系统凭据库不可用", "The system credential store is unavailable")
+    return SessionStoreError(f"{base}: {detail}" if detail else base)
+
+
+def _is_missing_entry(exc: BaseException) -> bool:
+    try:
+        from keyring.errors import PasswordDeleteError
+    except Exception:
+        return False
+    return isinstance(exc, PasswordDeleteError)
 
 
 _MISSING = object()
@@ -95,11 +127,19 @@ class SessionStore:
     def _user(self, site: str, client_id: str) -> str:
         return f"{site}:{client_id}"
 
+    # 凭据库的任何异常（被锁、无后端、系统调用失败）都转成 SessionStoreError，
+    # 调用方只需处理这一种，不会把 keyring 的 traceback 漏给用户。
     def save(self, session: Session) -> None:
-        self.backend.set_password(SERVICE, self._user(session.site, session.client_id), session.dump())
+        try:
+            self.backend.set_password(SERVICE, self._user(session.site, session.client_id), session.dump())
+        except Exception as exc:
+            raise _unavailable(exc) from exc
 
     def load(self, site: str, client_id: str) -> Optional[Session]:
-        raw = self.backend.get_password(SERVICE, self._user(site, client_id))
+        try:
+            raw = self.backend.get_password(SERVICE, self._user(site, client_id))
+        except Exception as exc:
+            raise _unavailable(exc) from exc
         if not raw:
             return None
         session = Session.load_json(raw)
@@ -108,7 +148,12 @@ class SessionStore:
         return session
 
     def delete(self, site: str, client_id: str) -> None:
-        self.backend.delete_password(SERVICE, self._user(site, client_id))
+        try:
+            self.backend.delete_password(SERVICE, self._user(site, client_id))
+        except Exception as exc:
+            if _is_missing_entry(exc):
+                return
+            raise _unavailable(exc) from exc
 
 
 def note_seen_api_key(source: str, value: str, now: float, read: Callable[[str], Optional[str]], write: Callable[[str, str], None]) -> float:

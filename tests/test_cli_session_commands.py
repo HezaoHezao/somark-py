@@ -283,3 +283,58 @@ def test_status_is_english_in_a_foreign_locale(monkeypatch):
     assert "This command will use: application authorization" in result.output
     assert "Application authorization: project 默认项目 (prj_123)" in result.output
     assert "from environment, unused" in result.output
+
+
+def _break_keyring(monkeypatch):
+    from tests.test_session_store import BrokenKeyring
+
+    monkeypatch.setattr("somark.cli._session._open_keyring", lambda: BrokenKeyring())
+
+
+def test_parse_with_an_api_key_still_works_when_the_keyring_is_locked(monkeypatch, tmp_path):
+    """登录过（config 里有 session_site），之后凭据库被锁：用 Key 的命令不能跟着崩。"""
+    _save_session()
+    _break_keyring(monkeypatch)
+    monkeypatch.setenv("SOMARK_API_KEY", "sk-env-key-123456")
+    seen = []
+
+    def handler(request: httpx.Request):
+        seen.append((request.headers.get("authorization"), request.content))
+        return httpx.Response(200, json=PARSE_OK)
+
+    _serve(monkeypatch, handler)
+    result = runner.invoke(_app(), ["parse", str(_pdf(tmp_path))])
+    assert result.exit_code == 0, result.output
+    assert seen[0][0] is None
+    assert b"sk-env-key-123456" in seen[0][1]
+
+
+def test_login_with_a_locked_keyring_fails_cleanly(monkeypatch):
+    _break_keyring(monkeypatch)
+    with patch("somark.cli.cmd_login.run_browser_login") as started:
+        result = runner.invoke(_app(), ["login", "--region", "cn", "--no-open"])
+    assert result.exit_code == 1
+    assert isinstance(result.exception, SystemExit)
+    assert "somark login --api-key" in result.output
+    started.assert_not_called()
+
+
+def test_logout_reports_a_local_delete_failure_without_crashing(monkeypatch):
+    _save_session()
+    from tests.test_session_store import MemoryKeyring
+
+    class NoDelete(MemoryKeyring):
+        def delete_password(self, service, user):
+            from keyring.errors import KeyringLocked
+
+            raise KeyringLocked("locked")
+
+    backend = NoDelete()
+    SessionStore(backend).save(_session(access_token="access-1", refresh_token="refresh-1"))
+    monkeypatch.setattr("somark.cli._session._open_keyring", lambda: backend)
+    with patch("somark.cli.cmd_auth._revoke_post", return_value=(200, {"code": 0, "data": {"status": "revoked"}})):
+        result = runner.invoke(_app(), ["auth", "logout"])
+    assert result.exit_code == 0, result.output
+    assert "没能删除" in result.output
+    assert "服务端撤销未确认" not in result.output
+    assert cfgmod.get_config_value("session_site") in (None, "")
