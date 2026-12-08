@@ -124,7 +124,7 @@ class HttpClient:
                     if recovered:
                         raise SessionExpired(_expired_message(self))
                     recovered = True
-                    self.recover_auth()
+                    self.recover_auth(token)
                     attempt -= 1  # 续期后的重发不占重试次数；Idempotency-Key 沿用同一份 headers
                     continue
                 if 400 <= response.status_code <= 499:
@@ -231,7 +231,7 @@ class AsyncHttpClient:
                     if recovered:
                         raise SessionExpired(_expired_message(self))
                     recovered = True
-                    self.recover_auth()
+                    self.recover_auth(token)
                     attempt -= 1  # 续期后的重发不占重试次数；Idempotency-Key 沿用同一份 headers
                     continue
                 if 400 <= response.status_code <= 499:

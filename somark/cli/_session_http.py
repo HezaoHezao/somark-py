@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import threading
 import time
 from dataclasses import replace
 from pathlib import Path
@@ -10,7 +11,7 @@ from typing import Callable, Optional
 import httpx
 
 from somark._config import CONFIG_DIR
-from somark._exceptions import SessionExpired
+from somark._exceptions import SessionExpired, TimeoutError
 from somark.cli._browser_auth import ORIGIN_AI, ORIGIN_CN, resolve_auth_origin
 from somark.cli._locale import tr
 from somark.cli._session import Session, SessionStore
@@ -70,44 +71,88 @@ def revoke(origin: str, session: Session, post: Callable) -> bool:
     return status == 200 and isinstance(payload, dict) and payload.get("code") in (0, None)
 
 
-class FileLock:
-    """跨进程独占锁。锁文件里没有令牌。"""
+def _lock_timeout() -> str:
+    return tr(
+        "等待其他 somark 进程续期应用授权超时，请稍后重试",
+        "Timed out waiting for another somark process to renew the application authorization. Try again later.",
+    )
 
-    def __init__(self, path: Path):
+
+class FileLock:
+    """跨进程独占锁，同一进程里的多个线程之间也互斥。锁文件里没有令牌。
+
+    批量解析在线程池里并发发请求，所有线程共用 attach_session 里的同一个实例。
+    所以先拿进程内的线程锁、再拿文件锁：文件句柄只有持有线程锁的线程会碰。
+    文件锁用非阻塞方式轮询到超时为止（Windows 的 LK_LOCK 只重试约 10 秒就抛错）。
+    """
+
+    def __init__(self, path: Path, timeout: float = 60.0):
         self.path = path
+        self.timeout = timeout
+        self._thread_lock = threading.Lock()
         self._fh = None
 
     def __enter__(self):
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        self._fh = open(self.path, "a+b")
-        if os.name == "nt":
-            import msvcrt
-
-            if self._fh.seek(0, os.SEEK_END) == 0:
-                self._fh.write(b"\0")
-                self._fh.flush()
-            self._fh.seek(0)
-            msvcrt.locking(self._fh.fileno(), msvcrt.LK_LOCK, 1)
-        else:
-            import fcntl
-
-            fcntl.flock(self._fh.fileno(), fcntl.LOCK_EX)
+        deadline = time.monotonic() + self.timeout
+        if not self._thread_lock.acquire(timeout=self.timeout):
+            raise TimeoutError(_lock_timeout())
+        try:
+            self._fh = self._lock_file(deadline)
+        except BaseException:
+            self._thread_lock.release()
+            raise
         return self
 
+    def _lock_file(self, deadline: float):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        fh = open(self.path, "a+b")
+        try:
+            if os.name == "nt":
+                import msvcrt
+
+                if fh.seek(0, os.SEEK_END) == 0:
+                    fh.write(b"\0")
+                    fh.flush()
+
+                def attempt() -> None:
+                    fh.seek(0)
+                    msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+
+                def attempt() -> None:
+                    fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+            while True:
+                try:
+                    attempt()
+                    return fh
+                except OSError:
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError(_lock_timeout())
+                    time.sleep(0.05)
+        except BaseException:
+            fh.close()
+            raise
+
     def __exit__(self, *args):
-        if self._fh is None:
-            return
-        if os.name == "nt":
-            import msvcrt
+        fh, self._fh = self._fh, None
+        try:
+            if fh is not None:
+                try:
+                    if os.name == "nt":
+                        import msvcrt
 
-            self._fh.seek(0)
-            msvcrt.locking(self._fh.fileno(), msvcrt.LK_UNLCK, 1)
-        else:
-            import fcntl
+                        fh.seek(0)
+                        msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+                    else:
+                        import fcntl
 
-            fcntl.flock(self._fh.fileno(), fcntl.LOCK_UN)
-        self._fh.close()
-        self._fh = None
+                        fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+                finally:
+                    fh.close()
+        finally:
+            self._thread_lock.release()
 
 
 def lock_for(session: Session) -> FileLock:
@@ -135,8 +180,11 @@ def attach_session(http, session: Session, store: SessionStore, post: Optional[C
             current = refresh(origin, current, store, sender, held)
         return current.access_token
 
-    def recover() -> None:
+    def recover(rejected: Optional[str] = None) -> None:
         current = store.load(session.site, session.client_id) or session
+        if rejected and current.access_token != rejected:
+            # 并发的另一个请求已经续期过了：直接用新令牌重发，不再多轮换一次刷新令牌
+            return
         refresh(origin, current, store, sender, held)
 
     http.api_key = None

@@ -237,3 +237,115 @@ def test_file_lock_excludes_a_second_holder(tmp_path):
     assert order == ["first-in", "first-out", "second-in"]
     assert path.exists()
     assert path.read_bytes() in (b"", b"\0")
+
+
+def test_one_file_lock_instance_is_exclusive_across_threads(tmp_path):
+    """attach_session 只建一个锁实例，批量解析的所有线程共用它。"""
+    lock = FileLock(tmp_path / "refresh-cn-somark-cli.lock")
+    state = {"inside": 0, "max": 0}
+    errors = []
+
+    def work():
+        try:
+            with lock:
+                state["inside"] += 1
+                state["max"] = max(state["max"], state["inside"])
+                time.sleep(0.05)
+                state["inside"] -= 1
+        except Exception as exc:  # pragma: no cover - 失败时给出原因
+            errors.append(repr(exc))
+
+    threads = [threading.Thread(target=work) for _ in range(6)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(10)
+    assert errors == []
+    assert state["max"] == 1
+
+
+def test_file_lock_gives_up_with_a_clear_error_after_the_timeout(tmp_path):
+    from somark._exceptions import TimeoutError as SoMarkTimeout
+
+    path = tmp_path / "refresh-cn-somark-cli.lock"
+    holder_in = threading.Event()
+    release = threading.Event()
+
+    def hold():
+        with FileLock(path):
+            holder_in.set()
+            release.wait(5)
+
+    thread = threading.Thread(target=hold)
+    thread.start()
+    holder_in.wait(5)
+    try:
+        with pytest.raises(SoMarkTimeout, match="somark"):
+            with FileLock(path, timeout=0.2):
+                pass
+    finally:
+        release.set()
+        thread.join(5)
+
+
+def test_concurrent_batch_requests_refresh_only_once_with_the_default_lock():
+    """不注入锁：走 lock_for 的真实文件锁。令牌到期时多线程同时发请求，只续期一次。"""
+    store = SessionStore(MemoryKeyring())
+    session = _session(access_expires_at=time.time() - 5)
+    store.save(session)
+    posts = []
+    posts_lock = threading.Lock()
+
+    def post(url, body):
+        with posts_lock:
+            posts.append(body["refresh_token"])
+            n = len(posts)
+        time.sleep(0.05)
+        return 200, {"code": 0, "data": {"access_token": f"a{n}", "refresh_token": f"r{n}", "expires_in": 900}}
+
+    seen = []
+
+    def handler(request: httpx.Request):
+        seen.append(request.headers.get("authorization"))
+        return httpx.Response(200, json={"code": 0, "data": {}})
+
+    client = HttpClient(None, "https://somark.cn/api/v1", 5, 0, httpx.Client(transport=httpx.MockTransport(handler)))
+    attach_session(client, session, store, post=post)
+    errors = []
+
+    def send():
+        try:
+            client.post("/parse/sync", data={})
+        except Exception as exc:  # pragma: no cover
+            errors.append(repr(exc))
+
+    threads = [threading.Thread(target=send) for _ in range(5)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(10)
+    assert errors == []
+    assert posts == ["r"]
+    assert set(seen) == {"Bearer a1"}
+    assert store.load("cn", "somark-cli").refresh_token == "r1"
+
+
+def test_recover_skips_the_refresh_when_another_request_already_renewed():
+    store = SessionStore(MemoryKeyring())
+    session = _session(access_token="old-access", access_expires_at=time.time() + 3600)
+    store.save(session)
+    posts = []
+
+    def post(url, body):
+        posts.append(body)
+        return 200, {"code": 0, "data": {"access_token": "x", "refresh_token": "y", "expires_in": 900}}
+
+    client = HttpClient(None, "https://somark.cn/api/v1", 5, 0, httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(200))))
+    attach_session(client, session, store, post=post, lock=threading.Lock())
+    from dataclasses import replace
+
+    store.save(replace(session, access_token="renewed", refresh_token="r-renewed"))
+    client.recover_auth("old-access")
+    assert posts == []
+    client.recover_auth("renewed")
+    assert len(posts) == 1
