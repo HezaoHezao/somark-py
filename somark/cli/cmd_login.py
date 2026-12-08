@@ -68,7 +68,8 @@ def _resolve_region(region: Optional[str]) -> str:
         return _normalize_region(str(region))
     chosen = default_region()
     if not os.environ.get("SOMARK_AUTH_ORIGIN"):
-        console.print(region_hint(chosen))
+        # 提示里有要复制的命令（somark login --region xx），不能被 Rich 按终端宽度折成两行
+        console.print(region_hint(chosen), soft_wrap=True)
     return chosen
 
 
