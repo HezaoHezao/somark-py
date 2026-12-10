@@ -140,11 +140,12 @@ def make_client() -> SoMark:
             return client
         return SoMark(api_key=api_key, base_url=base_url, timeout=timeout)
     except (ValueError, SessionStoreError) as exc:
-        print_error(
-            str(exc)
-            or tr(
-                "系统凭据库不可用，请使用 somark login --api-key",
-                "The system credential store is unavailable. Use somark login --api-key instead.",
-            )
-        )
+        print_error(credential_store_message(exc))
         raise typer.Exit(1)
+
+
+def credential_store_message(exc: Exception) -> str:
+    return str(exc) or tr(
+        "系统凭据库不可用，请使用 somark login --api-key",
+        "The system credential store is unavailable. Use somark login --api-key instead.",
+    )

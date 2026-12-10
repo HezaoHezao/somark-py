@@ -37,7 +37,7 @@ The docs cover authentication, CLI usage, SDK examples, async tasks, local previ
 ## Requirements
 
 - Python 3.10+
-- Remote parsing needs an application session or a SoMark API key. `somark usage` needs an API key; with an application session, view usage in the workbench instead
+- Remote parsing and `somark usage` need an application session or a SoMark API key. `somark usage` reports the whole account's balance, not a single project's
 - No API key required for local PDF utilities or SoMarkDown preview
 - Docker/Ubuntu PDF rendering may require system libraries: `apt-get install -y --no-install-recommends libxcb1 libgl1 libglib2.0-0`
 

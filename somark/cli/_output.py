@@ -43,8 +43,9 @@ def print_usage_table(
     remaining_free_pages_today: int,
     remaining_free_pages_this_month: int,
     dashboard_url: str,
+    caption: Optional[str] = None,
 ) -> None:
-    table = Table(title="SoMark Usage", show_header=True, header_style="bold cyan")
+    table = Table(title="SoMark Usage", caption=caption, show_header=True, header_style="bold cyan")
     table.add_column("Field", style="dim")
     table.add_column("Value")
     table.add_row("Paid Pages Remaining", f"{remaining_paid_pages:,}")
