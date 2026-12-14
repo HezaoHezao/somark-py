@@ -108,7 +108,7 @@ def test_usage_with_mock():
     mock_usage.remaining_paid_pages = 1000
     mock_usage.remaining_free_pages_today = 50
     mock_usage.remaining_free_pages_this_month = 200
-    mock_usage.dashboard_url = "https://somark.tech/workbench"
+    mock_usage.dashboard_url = "https://somark.cn/workbench"
     mock_usage.model_dump.return_value = {
         "remaining_paid_pages": 1000,
         "remaining_free_pages_today": 50,

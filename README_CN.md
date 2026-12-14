@@ -37,7 +37,7 @@ somark auth status
 ## 环境要求
 
 - Python 3.10+
-- 远程解析和 `somark usage` 需要应用授权会话，或一把 SoMark API Key。`somark usage` 查的是整个账户的余额，不区分项目
+- 远程解析和 `somark usage` 需要应用授权会话，或一把 SoMark API Key。`somark usage` 一次返回整个账户的剩余页数，以及各项目已经用掉的成功页数。日期和 `--project-id` 只筛选用量，不改变剩余页数
 - 本地 PDF 工具与 SoMarkDown 预览不需要 API Key
 
 ## 许可证

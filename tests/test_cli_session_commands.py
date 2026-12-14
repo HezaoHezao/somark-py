@@ -163,6 +163,60 @@ def test_usage_with_session_sends_only_bearer_and_says_it_is_account_wide(monkey
     assert "整个账户的余额" in result.stdout
 
 
+def test_usage_with_filters_lists_projects_and_keeps_the_balance_account_wide(monkeypatch):
+    _save_session()
+    monkeypatch.setenv("SOMARK_API_KEY", "sk-older-key-0000")
+    seen = []
+
+    def handler(request: httpx.Request):
+        seen.append((str(request.url), request.headers.get("authorization"), request.content))
+        return httpx.Response(200, json={
+            "code": 0,
+            "data": {
+                **USAGE_OK["data"],
+                "usage": {
+                    "range": {"start_date": None, "end_date": "2026-12-10"},
+                    "total_pages": 163,
+                    "projects": [
+                        {"project_id": "prj_60", "project_name": "合同解析", "total_pages": 63},
+                        {"project_id": None, "project_name": None, "total_pages": 100},
+                    ],
+                },
+            },
+        })
+
+    _serve(monkeypatch, handler)
+    result = runner.invoke(_app(), [
+        "usage",
+        "--project-id", "prj_60",
+        "--start-date", "2026-11-11",
+        "--end-date", "2026-12-10",
+        "--format", "text",
+    ])
+    assert result.exit_code == 0, result.output
+    url, auth, body = seen[0]
+    assert url == "https://somark.cn/api/v1/usage"
+    assert auth == "Bearer access-1"
+    assert b"api_key" not in body
+    assert b"project_id=prj_60" in body
+    assert b"start_date=2026-11-11" in body
+    assert "1,234" in result.stdout
+    assert "整个账户的余额" in result.stdout
+    assert "全部历史" in result.stdout
+    assert "合同解析" in result.stdout
+    assert "已删除或未归属" in result.stdout
+    assert "不影响上面的剩余页数" in result.stdout
+
+
+def test_usage_rejects_a_backwards_range_before_sending(monkeypatch):
+    seen = []
+    _serve(monkeypatch, lambda request: seen.append(request) or httpx.Response(200, json={"code": 0, "data": {}}))
+    result = runner.invoke(_app(), ["usage", "--start-date", "2026-12-10", "--end-date", "2026-11-11"])
+    assert result.exit_code == 3
+    assert seen == []
+    assert "开始日期不能晚于结束日期" in result.output
+
+
 def test_usage_table_also_says_it_is_account_wide(monkeypatch):
     _save_session()
     _serve(monkeypatch, lambda request: httpx.Response(200, json=USAGE_OK))

@@ -70,6 +70,7 @@ CODE_TO_EXCEPTION = {
     1124: RateLimitError,
     1132: FileTooLargeError,
     1133: InvalidParamError,
+    1206: InvalidParamError,
     1137: ParseFailedError,
     1138: APIError,
 }

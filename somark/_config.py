@@ -16,7 +16,7 @@ OFFICIAL_REGION_BASE_URLS = {
 }
 OFFICIAL_REGION_WORKBENCH = {
     "cn": "https://somark.cn/workbench/apikey",
-    "ai": "https://somark.ai/workbench/apikey",
+    "ai": "https://somark.ai/studio/apikey",
 }
 DEFAULT_TIMEOUT = 60.0
 DEFAULT_MAX_RETRIES = 2

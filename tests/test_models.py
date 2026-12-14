@@ -121,7 +121,34 @@ def test_usage_from_api(usage_response_data):
     assert u.remaining_paid_pages == 104410
     assert u.remaining_free_pages_today == 295
     assert u.remaining_free_pages_this_month == 578
-    assert "somark.tech" in u.dashboard_url
+    assert "somark.cn" in u.dashboard_url
+    assert u.usage is None
+    assert u.daily_free_limit is None
+
+
+def test_usage_from_api_reads_project_usage_and_null_project():
+    u = Usage.from_api({
+        "code": 0,
+        "data": {
+            "remaining_paid_pages": 1,
+            "daily_free_limit": 500,
+            "monthly_free_limit": 2000,
+            "usage": {
+                "range": {"start_date": None, "end_date": "2026-12-10"},
+                "total_pages": 163,
+                "projects": [
+                    {"project_id": "prj_60", "project_name": "合同解析", "total_pages": 63},
+                    {"project_id": None, "project_name": None, "total_pages": 100},
+                ],
+            },
+        },
+    })
+    assert u.daily_free_limit == 500
+    assert u.monthly_free_limit == 2000
+    assert u.usage["range"]["start_date"] is None
+    assert u.usage["total_pages"] == 163
+    assert u.usage["projects"][1]["project_id"] is None
+    assert u.usage["projects"][1]["project_name"] == ""
 
 
 def test_usage_reads_api_warnings(usage_response_data):
