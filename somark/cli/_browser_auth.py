@@ -13,7 +13,9 @@ from somark._config import get_active_profile, is_official_api_host
 from somark.cli._device import build_request_body
 from somark.cli._locale import tr
 
-CLIENT_ID_CLI = "somark-cli"
+# 后端 integration_clients 里登记的 id。2026-12-14 之前的版本用 somark-cli，
+# 它们保存的会话在配置 session_client_id 里仍记着旧 id。
+CLIENT_ID_CLI = "somark-cli-py"
 CLIENT_ID_WORKBUDDY = "somark-workbuddy-cli"
 ORIGIN_CN = "https://somark.cn"
 ORIGIN_AI = "https://somark.ai"
@@ -22,6 +24,14 @@ _LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 
 class BrowserAuthError(Exception):
     pass
+
+
+class RequestRejected(BrowserAuthError):
+    """发起授权请求时后端返回了非 200。"""
+
+    def __init__(self, message: str, status_code: int):
+        super().__init__(message)
+        self.status_code = status_code
 
 
 def _abnormal(detail: str = "") -> str:
@@ -138,8 +148,17 @@ def run_browser_login(
     sender = post or _http_post
     pause = sleep or time.sleep
     request_body = build_request_body(client_id, device_label, device_id)
+    requests_url = f"{root}/api/v2/integration_auth/requests"
     try:
-        created_payload = sender("POST", f"{root}/api/v2/integration_auth/requests", request_body)
+        try:
+            created_payload = sender("POST", requests_url, request_body)
+        except RequestRejected as exc:
+            # 还没升级的后端只认 client_id、authorization_mode、device_label，多一个字段就返回 400。
+            # 去掉 device_id 再发一次：照样能登录，只是同一台设备重新登录时不会覆盖原有授权。
+            if exc.status_code != 400 or "device_id" not in request_body:
+                raise
+            request_body = build_request_body(client_id, device_label, None)
+            created_payload = sender("POST", requests_url, request_body)
     except httpx.HTTPError as exc:
         raise BrowserAuthError(_abnormal()) from exc
     created = _data(created_payload)
@@ -251,7 +270,7 @@ def _http_post(method: str, url: str, body: dict):
             except httpx.HTTPError as exc:
                 raise BrowserAuthError(_abnormal(f"{type(exc).__name__}, {url}")) from exc
             if response.status_code != 200:
-                raise BrowserAuthError(_abnormal(f"HTTP {response.status_code}, {url}"))
+                raise RequestRejected(_abnormal(f"HTTP {response.status_code}, {url}"), response.status_code)
             try:
                 return response.json()
             except ValueError as exc:

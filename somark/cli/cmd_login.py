@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import os
 import sys
 import time
@@ -28,6 +29,7 @@ from somark.cli._browser_auth import (
     resolve_auth_origin,
     run_browser_login,
 )
+from somark.cli.cmd_auth import end_saved_session
 from somark.cli._credential_choice import login_notice, mask_key
 from somark.cli._device import current_device_label, get_or_create_device_id
 from somark.cli._locale import default_region, is_english, region_hint, tr
@@ -82,6 +84,14 @@ def _import_official_key(api_key: str, base_url: str) -> None:
     if not key.startswith("sk-"):
         print_error("Invalid API key format (should start with 'sk-')")
         raise typer.Exit(1)
+    # 改用 API Key：先撤销本机的应用授权，工作台上不再留一条用不到的「有效」授权
+    if end_saved_session():
+        console.print(
+            tr(
+                "已撤销本机的应用授权，之后使用 API Key",
+                "Revoked this machine's application authorization. The API key is used from now on.",
+            )
+        )
     save_config(api_key=key, base_url=base_url.rstrip("/"), active_mode="auto")
     _remember_file_key(key)
     print_success(f"API key imported to {CONFIG_FILE}")
@@ -124,6 +134,14 @@ def _revoke_post(url: str, body: dict):
     return response.status_code, payload
 
 
+def _saved_under_another_id(store: SessionStore, site: str, client_id: str) -> Optional[Session]:
+    """本机当前会话记在另一个 client_id 下时返回它，例如旧版本用 somark-cli 保存的会话。"""
+    saved_id = str(get_config_value("session_client_id") or "")
+    if not saved_id or saved_id == client_id or get_config_value("session_site") != site:
+        return None
+    return store.load(site, saved_id)
+
+
 def _browser_login(origin: str, no_open: bool, device_label: Optional[str]) -> None:
     client_id = client_id_for_current_profile()
     label = current_device_label(device_label)
@@ -137,7 +155,7 @@ def _browser_login(origin: str, no_open: bool, device_label: Optional[str]) -> N
     site = _site_for_origin(auth_origin)
     try:
         store = SessionStore()
-        previous = store.load(site, client_id)
+        previous = store.load(site, client_id) or _saved_under_another_id(store, site, client_id)
     except SessionStoreError:
         print_error(
             tr(
@@ -185,6 +203,10 @@ def _browser_login(origin: str, no_open: bool, device_label: Optional[str]) -> N
         )
         raise typer.Exit(1)
     save_config(session_site=site, session_client_id=client_id, active_mode="auto", **new_ids)
+    if previous is not None and previous.client_id != client_id:
+        # 新会话存在另一个键下，旧条目不会被覆盖，要单独删掉
+        with contextlib.suppress(SessionStoreError):
+            store.delete(site, previous.client_id)
     if is_official_api_host(draft.base_url):
         save_config(base_url=draft.base_url)
     else:
@@ -202,7 +224,9 @@ def _browser_login(origin: str, no_open: bool, device_label: Optional[str]) -> N
     kept = (os.environ.get("SOMARK_API_KEY") or "").strip() or str(get_config_value("api_key") or "").strip()
     if kept:
         console.print(login_notice(draft.project_name, draft.project_id, mask_key(kept), client_id, is_english()))
-    if previous is not None and previous.refresh_token != session.refresh_token:
+    # 后端认出同一台设备时会原地覆盖原有授权，session_id 不变：那条已经被换掉，不用再撤销
+    replaced = previous is not None and previous.session_id != session.session_id
+    if replaced and previous.refresh_token != session.refresh_token:
         if not revoke(origin_for_site(site), previous, _revoke_post):
             console.print(
                 tr(

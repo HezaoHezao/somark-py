@@ -9,6 +9,7 @@ from somark.cli._locale import is_english
 from somark.cli._session import Session
 
 DISPLAY_NAMES = {
+    "somark-cli-py": "SoMark CLI (Python)",
     "somark-cli": "SoMark CLI",
     "somark-workbuddy-cli": "SoMark 文档解析（WorkBuddy）",
     "somark-doubao-cli": "SoMark 文档解析（豆包）",

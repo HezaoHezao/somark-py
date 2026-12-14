@@ -90,29 +90,7 @@ def status(
 @app.command("logout", context_settings=HELP_CONTEXT_SETTINGS)
 def logout():
     """Clear saved credentials and reset active_mode to auto."""
-    session = runtime.load_saved_session()
-    if session is not None:
-        try:
-            confirmed = revoke(origin_for_site(session.site), session, _revoke_post)
-        except BrowserAuthError:
-            confirmed = False
-        if not confirmed:
-            console.print(
-                tr(
-                    "服务端撤销未确认，请到工作台撤销",
-                    "Server-side revocation was not confirmed. Revoke it in the workbench.",
-                )
-            )
-        try:
-            SessionStore().delete(session.site, session.client_id)
-        except SessionStoreError:
-            # 下面会清掉 session_site，CLI 不会再读这条记录；只是凭据库里还留着
-            console.print(
-                tr(
-                    "本机凭据库里的会话记录没能删除，CLI 之后不会再使用它",
-                    "The session could not be removed from the system credential store. The CLI will not use it again.",
-                )
-            )
+    end_saved_session()
     clear_config(
         "api_key",
         "base_url",
@@ -124,6 +102,39 @@ def logout():
     )
     save_config(active_mode="auto")
     print_success("Logged out; active_mode reset to auto")
+
+
+def end_saved_session() -> bool:
+    """在服务端撤销本机保存的应用授权，再删掉本机记录。返回本机原来有没有会话。
+
+    退出登录和改用 API Key 都走这里：改用 Key 时授权不能留在工作台上继续显示「有效」。
+    """
+    session = runtime.load_saved_session()
+    if session is None:
+        return False
+    try:
+        confirmed = revoke(origin_for_site(session.site), session, _revoke_post)
+    except BrowserAuthError:
+        confirmed = False
+    if not confirmed:
+        console.print(
+            tr(
+                "服务端撤销未确认，请到工作台撤销",
+                "Server-side revocation was not confirmed. Revoke it in the workbench.",
+            )
+        )
+    try:
+        SessionStore().delete(session.site, session.client_id)
+    except SessionStoreError:
+        # 下面会清掉 session_site，CLI 不会再读这条记录；只是凭据库里还留着
+        console.print(
+            tr(
+                "本机凭据库里的会话记录没能删除，CLI 之后不会再使用它",
+                "The session could not be removed from the system credential store. The CLI will not use it again.",
+            )
+        )
+    clear_config("session_site", "session_client_id")
+    return True
 
 
 def _revoke_post(url: str, body: dict):

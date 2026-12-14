@@ -43,6 +43,7 @@ def _pdf(tmp_path):
 
 def _save_session(**overrides):
     values = dict(
+        client_id="somark-cli-py",
         access_token="access-1",
         refresh_token="refresh-1",
         access_expires_at=time.time() + 3600,
@@ -112,7 +113,7 @@ def test_parse_refreshes_on_invalid_token_and_resends_with_the_same_key(monkeypa
     assert [item[0] for item in seen] == ["Bearer access-1", "Bearer access-2"]
     assert seen[0][1] == seen[1][1]
     assert refreshed == [("https://somark.cn/api/v2/integration_auth/refresh", "refresh-1")]
-    assert SessionStore().load("cn", "somark-cli").refresh_token == "refresh-2"
+    assert SessionStore().load("cn", "somark-cli-py").refresh_token == "refresh-2"
 
 
 def test_parse_tells_the_user_to_login_again_when_refresh_is_rejected(monkeypatch, tmp_path):
@@ -136,7 +137,7 @@ USAGE_OK = {
         "remaining_free_pages_this_month": 800,
         "daily_free_limit": 100,
         "monthly_free_limit": 1000,
-        "dashboard_url": "https://somark.tech/workbench",
+        "dashboard_url": "https://somark.cn/workbench",
     },
 }
 
@@ -272,7 +273,7 @@ def test_usage_refreshes_on_invalid_token_once_and_resends(monkeypatch):
     assert result.exit_code == 0, result.output
     assert seen == ["Bearer access-1", "Bearer access-2"]
     assert refreshed == [("https://somark.cn/api/v2/integration_auth/refresh", "refresh-1")]
-    assert SessionStore().load("cn", "somark-cli").refresh_token == "refresh-2"
+    assert SessionStore().load("cn", "somark-cli-py").refresh_token == "refresh-2"
     assert "1,234" in result.stdout
 
 
@@ -330,10 +331,10 @@ def test_logout_revokes_the_session_then_clears_local_state():
     assert sent == [
         (
             "https://somark.cn/api/v2/integration_auth/revoke",
-            {"client_id": "somark-cli", "refresh_token": "refresh-1"},
+            {"client_id": "somark-cli-py", "refresh_token": "refresh-1"},
         )
     ]
-    assert SessionStore().load("cn", "somark-cli") is None
+    assert SessionStore().load("cn", "somark-cli-py") is None
     assert "session_site" not in cfgmod.CONFIG_FILE.read_text(encoding="utf-8")
     assert "撤销未确认" not in result.output
 
@@ -344,11 +345,11 @@ def test_logout_still_clears_local_state_when_revoke_is_not_confirmed():
         result = runner.invoke(_app(), ["logout"])
     assert result.exit_code == 0, result.output
     assert "服务端撤销未确认" in result.output
-    assert SessionStore().load("cn", "somark-cli") is None
+    assert SessionStore().load("cn", "somark-cli-py") is None
 
 
 def test_login_replaces_and_revokes_the_previous_session():
-    _save_session(refresh_token="old-refresh")
+    _save_session(refresh_token="old-refresh", session_id=40)
     revoked = []
 
     def fake_revoke(url, body):
@@ -361,18 +362,18 @@ def test_login_replaces_and_revokes_the_previous_session():
         result = runner.invoke(_app(), ["login", "--region", "cn", "--no-open"])
     assert result.exit_code == 0, result.output
     assert revoked == ["old-refresh"]
-    assert SessionStore().load("cn", "somark-cli").refresh_token == "refresh-1"
+    assert SessionStore().load("cn", "somark-cli-py").refresh_token == "refresh-1"
 
 
 def test_login_tells_the_user_when_the_old_session_could_not_be_revoked():
-    _save_session(refresh_token="old-refresh")
+    _save_session(refresh_token="old-refresh", session_id=40)
     with patch("somark.cli.cmd_login.run_browser_login", return_value=_draft()), patch(
         "somark.cli.cmd_login._revoke_post", lambda url, body: (0, {})
     ):
         result = runner.invoke(_app(), ["login", "--region", "cn", "--no-open"])
     assert result.exit_code == 0, result.output
     assert "上一条应用授权未能在服务端撤销" in result.output
-    assert SessionStore().load("cn", "somark-cli").refresh_token == "refresh-1"
+    assert SessionStore().load("cn", "somark-cli-py").refresh_token == "refresh-1"
 
 
 def test_login_does_not_switch_when_saving_to_the_credential_store_fails():
@@ -391,11 +392,71 @@ def test_login_does_not_switch_when_saving_to_the_credential_store_fails():
         result = runner.invoke(_app(), ["login", "--region", "cn", "--no-open"])
     assert result.exit_code == 1
     assert "无法保存到系统凭据库" in result.output
-    assert SessionStore().load("cn", "somark-cli").refresh_token == "old-refresh"
+    assert SessionStore().load("cn", "somark-cli-py").refresh_token == "old-refresh"
     assert cfgmod.CONFIG_FILE.read_text(encoding="utf-8") == before
 
 
-def test_login_saves_a_local_device_id_but_does_not_send_it():
+def test_login_on_the_same_device_does_not_revoke_the_overwritten_session():
+    # 后端认出同一台设备，原地覆盖：session_id 不变，旧令牌已经作废，不用再撤销
+    _save_session(refresh_token="old-refresh", session_id=41)
+    with patch("somark.cli.cmd_login.run_browser_login", return_value=_draft()), patch(
+        "somark.cli.cmd_login._revoke_post", lambda url, body: pytest.fail("must not revoke the same session")
+    ):
+        result = runner.invoke(_app(), ["login", "--region", "cn", "--no-open"])
+    assert result.exit_code == 0, result.output
+    assert "未能在服务端撤销" not in result.output
+    assert SessionStore().load("cn", "somark-cli-py").refresh_token == "refresh-1"
+
+
+def test_login_after_an_upgrade_replaces_the_session_saved_under_the_old_client_id():
+    # 2026-12-14 之前的版本用 somark-cli 保存会话
+    _save_session(client_id="somark-cli", refresh_token="old-refresh", session_id=40)
+    revoked = []
+
+    def fake_revoke(url, body):
+        revoked.append((body["client_id"], body["refresh_token"]))
+        return 200, {"code": 0, "data": {}}
+
+    with patch("somark.cli.cmd_login.run_browser_login", return_value=_draft()) as started, patch(
+        "somark.cli.cmd_login._revoke_post", fake_revoke
+    ):
+        result = runner.invoke(_app(), ["login", "--region", "cn", "--no-open"])
+    assert result.exit_code == 0, result.output
+    assert started.call_args.kwargs["client_id"] == "somark-cli-py"
+    assert revoked == [("somark-cli", "old-refresh")]
+    assert SessionStore().load("cn", "somark-cli") is None
+    assert SessionStore().load("cn", "somark-cli-py").refresh_token == "refresh-1"
+    assert 'session_client_id = "somark-cli-py"' in cfgmod.CONFIG_FILE.read_text(encoding="utf-8")
+
+
+def test_importing_an_api_key_revokes_the_session_first():
+    _save_session()
+    sent = []
+
+    def fake_revoke(url, body):
+        sent.append(body["refresh_token"])
+        return 200, {"code": 0, "data": {"status": "revoked"}}
+
+    with patch("somark.cli.cmd_auth._revoke_post", fake_revoke):
+        result = runner.invoke(_app(), ["login", "--region", "cn", "--api-key", "sk-new"])
+    assert result.exit_code == 0, result.output
+    assert sent == ["refresh-1"]
+    assert "已撤销本机的应用授权" in result.output
+    assert SessionStore().load("cn", "somark-cli-py") is None
+    saved = cfgmod.CONFIG_FILE.read_text(encoding="utf-8")
+    assert 'api_key = "sk-new"' in saved
+    assert "session_site" not in saved
+
+
+def test_an_invalid_api_key_leaves_the_session_alone():
+    _save_session()
+    with patch("somark.cli.cmd_auth._revoke_post", lambda url, body: pytest.fail("must not revoke")):
+        result = runner.invoke(_app(), ["login", "--region", "cn", "--api-key", "not-a-key"])
+    assert result.exit_code == 1
+    assert SessionStore().load("cn", "somark-cli-py") is not None
+
+
+def test_login_saves_a_local_device_id_and_passes_it_on():
     with patch("somark.cli.cmd_login.run_browser_login", return_value=_draft()) as started:
         result = runner.invoke(_app(), ["login", "--region", "cn", "--no-open"])
     assert result.exit_code == 0, result.output
@@ -511,7 +572,7 @@ def test_logout_reports_a_local_delete_failure_without_crashing(monkeypatch):
             raise KeyringLocked("locked")
 
     backend = NoDelete()
-    SessionStore(backend).save(_session(access_token="access-1", refresh_token="refresh-1"))
+    SessionStore(backend).save(_session(client_id="somark-cli-py", access_token="access-1", refresh_token="refresh-1"))
     monkeypatch.setattr("somark.cli._session._open_keyring", lambda: backend)
     with patch("somark.cli.cmd_auth._revoke_post", return_value=(200, {"code": 0, "data": {"status": "revoked"}})):
         result = runner.invoke(_app(), ["auth", "logout"])

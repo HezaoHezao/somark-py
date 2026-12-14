@@ -1,11 +1,15 @@
-"""授权请求里的设备或实例名。device_id 只留在本机，当前不上传。"""
+"""授权请求里的设备或实例名，以及本机的设备编号。
+
+device_id 是本机第一次登录时生成的随机编号，存在配置文件里，不含任何机器信息。
+后端用它认出「同一台设备上的同一个应用又登录了一次」，覆盖原有授权而不是另加一条。
+"""
 from __future__ import annotations
 
 import re
 import uuid
 from typing import Callable, Mapping, Optional
 
-SEND_DEVICE_ID = False
+SEND_DEVICE_ID = True
 _HEX_ID = re.compile(r"^[0-9a-f]{32}$")
 
 

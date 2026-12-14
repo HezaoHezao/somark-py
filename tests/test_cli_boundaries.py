@@ -139,7 +139,7 @@ def test_login_no_open_saves_browser_credentials(isolated):
     assert "已登录" in result.output
     assert "prj_123" in result.output
     started.assert_called_once()
-    assert started.call_args.kwargs["client_id"] == "somark-cli"
+    assert started.call_args.kwargs["client_id"] == "somark-cli-py"
     assert started.call_args.kwargs["origin"] == "https://somark.cn"
     assert "device_label" in started.call_args.kwargs
     cfg = resolve_config()
@@ -148,7 +148,7 @@ def test_login_no_open_saves_browser_credentials(isolated):
     assert 'base_url = "https://somark.cn/api/v1"' in saved
     assert "api_key" not in saved
     assert 'session_site = "cn"' in saved
-    assert store.load("cn", "somark-cli").access_token == "access-1"
+    assert store.load("cn", "somark-cli-py").access_token == "access-1"
     assert "access-1" not in saved
 
 
@@ -161,7 +161,7 @@ def test_login_region_ai_uses_global_origin(isolated):
         result = runner.invoke(_app(), ["login", "--region", "ai", "--no-open"])
     assert result.exit_code == 0, result.output
     assert started.call_args.kwargs["origin"] == "https://somark.ai"
-    assert store.load("ai", "somark-cli").base_url == "https://somark.ai/api/v1"
+    assert store.load("ai", "somark-cli-py").base_url == "https://somark.ai/api/v1"
 
 
 def test_login_without_region_uses_cn_in_chinese_locale_and_shows_switch_hint(isolated):
