@@ -517,6 +517,17 @@ def test_status_with_only_a_session_prints_only_that_one(monkeypatch):
     assert "应用授权：项目 默认项目（prj_123）" in result.output
 
 
+def test_browser_login_can_switch_back_to_auto_after_oxr(monkeypatch):
+    monkeypatch.delenv("SOMARK_API_KEY", raising=False)
+    session = _save_session()
+    assert runner.invoke(_app(), ["use", "oxr"]).exit_code == 0
+
+    switched = runner.invoke(_app(), ["use", "auto"])
+    assert switched.exit_code == 0, switched.output
+    shown = runner.invoke(_app(), ["use"])
+    assert f"auto     ready=True  base_url={session.base_url}" in shown.output
+
+
 def test_status_is_english_in_a_foreign_locale(monkeypatch):
     monkeypatch.setenv("SOMARK_LANG", "en")
     _save_session()

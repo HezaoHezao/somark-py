@@ -19,16 +19,40 @@ Configuration resolution precedence is:
 3. `~/.somark/config.toml`.
 4. SDK defaults.
 
-Supported config keys are `api_key`, `base_url`, `timeout`, and `max_retries`.
+Supported config keys are `api_key`, `base_url`, `timeout`, `max_retries`,
+`private_base_url`, `private_api_key`, and `active_mode`.
 `base_url` values written by config commands must start with `http://` or
 `https://`. Config files written by SDK helpers should use private permissions
 where the platform supports POSIX file modes.
 
+Exceptions to the precedence: `active_mode` is read only from the file.
+`private_api_key` saved in the file, even empty, wins over
+`SOMARK_PRIVATE_API_KEY`. `SOMARK_API_BASE_URL` is a fallback for `base_url`
+after `SOMARK_BASE_URL`, and a `base_url` saved in the file wins over both
+unless an explicit option names one.
+
 The shared defaults are:
 
-- `base_url`: `https://somark.tech/api/v1`
+- `base_url`: `https://somark.cn/api/v1`
 - `timeout`: `60`
 - `max_retries`: `2`
+
+### Tiers
+
+`active_mode` picks where requests go. A key never changes the host by itself.
+
+- `auto` (default; `api` is an alias): official SoMark, with the browser
+  session or an API key. Official hosts must use `https://`.
+- `oxr`: the free tier at `https://free-oxr.somark.cn/api/v1`, with no
+  credential. SDKs refuse a file over 10 MB, a PDF over 20 pages or with an
+  unreadable page count, and suffixes other than `.pdf`, `.png`, `.jpg`,
+  `.jpeg`, `.bmp`, `.tif`, `.tiff`, `.webp`, before sending; they never
+  truncate.
+- `private`: `private_base_url`, with `private_api_key` or no key.
+
+An official API key is never sent to a host outside SoMark. An explicit base
+URL decides the tier for that call. A request the tier cannot make fails before
+it is sent, with a hint to `somark login` or `somark login --url`.
 
 ## Parse Output Formats
 

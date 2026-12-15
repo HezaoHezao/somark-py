@@ -443,6 +443,17 @@ def test_use_rejects_unknown_and_unready_modes(isolated):
     assert "login --url" in no_private.output
 
 
+def test_env_key_alone_makes_auto_ready_and_switchable(isolated, monkeypatch):
+    monkeypatch.setenv("SOMARK_API_KEY", "sk-official")
+    assert runner.invoke(_app(), ["use", "oxr"]).exit_code == 0
+
+    switched = runner.invoke(_app(), ["use", "auto"])
+    assert switched.exit_code == 0, switched.output
+    status = runner.invoke(_app(), ["auth", "status", "--output", "json"])
+    assert status.exit_code == 0, status.output
+    assert json.loads(status.stdout.strip())["logged_in"] is True
+
+
 def test_keyless_private_is_ready_and_sends_no_key(isolated, tmp_path):
     result = runner.invoke(_app(), ["login", "--url", "https://private.example/api/v1", "--api-key", ""])
     assert result.exit_code == 0, result.output

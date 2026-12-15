@@ -94,6 +94,19 @@ def _is_loopback_url(url: str) -> bool:
     return parsed.scheme in {"http", "https"} and (parsed.hostname or "").lower() in _LOOPBACK_HOSTS
 
 
+def _same_origin(left: str, right: str) -> bool:
+    """协议、主机、端口都相同。路径可以不同。"""
+    a, b = urlparse(left), urlparse(right)
+    try:
+        return bool(a.scheme and a.hostname) and (a.scheme, a.hostname.lower(), a.port) == (
+            b.scheme,
+            (b.hostname or "").lower(),
+            b.port,
+        )
+    except ValueError:
+        return False
+
+
 def _require_verification_uri(uri: str, origin: str) -> None:
     """授权页必须回到本次授权域。https 以外只接受回环联调。"""
     target = urlparse(uri)
@@ -217,7 +230,12 @@ def run_browser_login(
             )
         if _is_approved(data, lenient=_is_loopback_url(root)) and data.get("access_token") and data.get("refresh_token") and data.get("base_url"):
             base_url = str(data["base_url"]).rstrip("/")
-            if not (is_official_api_host(base_url) or _is_loopback_url(root) and _is_loopback_url(base_url)):
+            # 授权域是官网，或 SOMARK_AUTH_ORIGIN 指定的测试环境（如 https://sit.somark.ai）：API 地址只能在官网或同一个源上
+            if not (
+                is_official_api_host(base_url)
+                or _same_origin(base_url, root)
+                or _is_loopback_url(root) and _is_loopback_url(base_url)
+            ):
                 raise BrowserAuthError(_abnormal())
             project = _project_of(data)
             try:

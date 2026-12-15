@@ -371,6 +371,43 @@ def _loopback_created():
     return created
 
 
+def test_a_test_deployment_may_return_its_own_api_address():
+    def created_on(host):
+        created = _created()
+        created["data"]["verification_uri"] = f"https://{host}/authorize?request_id=req-1"
+        return created
+
+    def post(method, url, body):
+        return created_on("sit.somark.ai") if method == "POST" else _approved_with("https://sit.somark.ai/api/v1")
+
+    draft = run_browser_login(
+        origin="https://sit.somark.ai",
+        client_id="somark-cli-py",
+        open_browser=False,
+        post=post,
+        sleep=lambda _seconds: None,
+    )
+    assert draft.base_url == "https://sit.somark.ai/api/v1"
+
+    # 其他主机，或同一主机换了协议，都不行
+    for other in ("https://evil.example/api/v1", "http://sit.somark.ai/api/v1"):
+        def elsewhere(method, url, body, other=other):
+            return created_on("sit.somark.ai") if method == "POST" else _approved_with(other)
+
+        try:
+            run_browser_login(
+                origin="https://sit.somark.ai",
+                client_id="somark-cli-py",
+                open_browser=False,
+                post=elsewhere,
+                sleep=lambda _seconds: None,
+            )
+        except BrowserAuthError as exc:
+            assert "授权服务返回异常" in str(exc)
+        else:
+            raise AssertionError(f"expected BrowserAuthError for {other}")
+
+
 def test_loopback_base_url_is_accepted_only_with_loopback_origin():
     def post(method, url, body):
         return _loopback_created() if method == "POST" else _approved_with("http://127.0.0.1:4869/api/v1")

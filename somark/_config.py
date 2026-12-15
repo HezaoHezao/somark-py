@@ -564,16 +564,19 @@ def has_official_api_key() -> bool:
 
 
 def has_official_credentials() -> bool:
-    """Official auto mode is ready only when a saved official host and a key both exist."""
+    """Official auto mode can use an API key: one is set, and the saved host is official or unset.
+
+    An unset host means the default official one, the same as resolve_config does for auto mode.
+    A browser login is not an API key: the CLI checks the saved session separately.
+    """
     file_cfg = _load_toml_config()
     base = _blank(file_cfg.get("base_url"))
-    if not base:
-        return False
-    try:
-        if classify_destination(base) != "official":
+    if base:
+        try:
+            if classify_destination(base) != "official":
+                return False
+        except ValueError:
             return False
-    except ValueError:
-        return False
     if _blank(file_cfg.get("api_key")):
         return True
     return bool(_blank(os.environ.get("SOMARK_API_KEY")))
