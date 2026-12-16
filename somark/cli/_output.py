@@ -47,7 +47,8 @@ def print_usage_table(
 ) -> None:
     table = Table(title="SoMark Usage", caption=caption, show_header=True, header_style="bold cyan")
     table.add_column("Field", style="dim")
-    table.add_column("Value")
+    # 窄终端里折行，不截断工作台链接。
+    table.add_column("Value", overflow="fold")
     table.add_row("Paid Pages Remaining", f"{remaining_paid_pages:,}")
     table.add_row("Free Pages Today", f"{remaining_free_pages_today:,}")
     table.add_row("Free Pages This Month", f"{remaining_free_pages_this_month:,}")

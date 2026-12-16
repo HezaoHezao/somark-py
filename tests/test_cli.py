@@ -124,6 +124,21 @@ def test_usage_with_mock():
     assert "1,000" in result.output or "1000" in result.output
 
 
+def test_usage_table_folds_the_dashboard_link_in_a_narrow_terminal(monkeypatch):
+    import io
+    from rich.console import Console
+    from somark.cli import _output
+
+    buffer = io.StringIO()
+    monkeypatch.setattr(_output, "console", Console(file=buffer, width=40))
+    link = "https://sit.somark.cn/workbench"
+    _output.print_usage_table(0, 499, 1277, link)
+    text = buffer.getvalue()
+    assert "…" not in text
+    cells = [line.split("│")[2].strip() for line in text.splitlines() if line.count("│") == 3]
+    assert link in "".join(cells)
+
+
 def test_parse_task_wait_saves_output(tmp_path, parse_response_data):
     from somark._models import Task
 
