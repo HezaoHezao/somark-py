@@ -45,11 +45,12 @@ There is one address and one key, and the address decides the tier.
   `.tif`, `.tiff`, `.webp`, before sending; they never truncate.
 - `private` (any other address): that deployment, with the key if there is one.
 
-An address given for one call takes the configured key, unless the key was
-configured next to another place: the same origin, or both official, counts as
-the same place. Switching tiers or sites drops the login, the saved address and
-the saved key, and ignores the current values of the environment variables
-until they change.
+When the environment or an individual call overrides the address, a key saved
+with an address is used only if both addresses share an origin or both are
+official. An explicit key takes precedence over the saved key.
+
+Switching tiers or sites drops the login, the saved address and the saved key,
+and ignores the current values of the environment variables until they change.
 
 A request the tier cannot make fails before it is sent, with a hint to
 `somark login` or `somark login --url`.

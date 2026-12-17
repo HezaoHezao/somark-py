@@ -473,18 +473,19 @@ def held_env_names() -> list[str]:
     return names
 
 
-def _configured_pair(file_cfg: dict) -> tuple[Optional[str], Optional[str], Optional[str]]:
-    """配置的地址和 Key，和 0.1.0 一样逐项取：环境变量优先于配置文件。返回 (地址, Key, Key 的来源)。"""
-    url = (
-        env_value("SOMARK_BASE_URL")
-        or env_value("SOMARK_API_BASE_URL")
-        or _blank(file_cfg.get("base_url"))
-    )
+def _configured_pair(
+    file_cfg: dict, explicit_url: Optional[str] = None,
+) -> tuple[Optional[str], Optional[str], Optional[str]]:
+    """Resolve the destination before deciding whether a configured key belongs to it."""
+    file_url = _blank(file_cfg.get("base_url"))
+    configured_url = env_value("SOMARK_BASE_URL") or env_value("SOMARK_API_BASE_URL") or file_url
+    url = explicit_url if explicit_url is not None else configured_url
     env_key = env_value("SOMARK_API_KEY")
-    if env_key:
-        return url, env_key, "env"
-    file_key = _blank(file_cfg.get("api_key"))
-    return url, file_key, "file" if file_key else None
+    key = env_key or _blank(file_cfg.get("api_key"))
+    bound_url = configured_url if env_key else (file_url or configured_url)
+    if not key or (url and not _key_follows(bound_url, url)):
+        return url, None, None
+    return url, key, "env" if env_key else "file"
 
 
 def _apply_pair(
@@ -494,24 +495,17 @@ def _apply_pair(
     explicit_base_url: bool,
     file_cfg: dict,
 ) -> dict[str, Any]:
-    """一个地址、一个 Key，地址决定档位：没有或官网 → api，免费档地址 → oxr，其他 → private。
-
-    配置的这一对照 0.1.0 原样使用。这次调用另给的地址（--base-url、SoMark(base_url=...)）
-    带上配置的 Key，除非配置里的 Key 写明了另一处地址：配了官网地址的 Key 不跟去私有部署，
-    配了私有地址的 Key 不跟去官网或别的私有部署。
-    """
-    configured_url, configured_key, configured_source = _configured_pair(file_cfg)
+    """Use an explicit key only for this call and select the tier by destination."""
     cfg["request_blocked"] = None
+    explicit_url = None
     if explicit_base_url:
-        url: Optional[str] = str(cfg.get("base_url") or "").strip().rstrip("/")
-        classify_destination(url)  # 不是 http(s) 或官网用了 http:// 时直接报错
-        follows = _key_follows(configured_url, url)
-        key = _blank(cfg.get("api_key")) if explicit_api_key else (configured_key if follows else None)
-        source = "explicit" if explicit_api_key else (configured_source if key else None)
-    else:
-        url = configured_url.rstrip("/") if configured_url else None
-        key = _blank(cfg.get("api_key")) if explicit_api_key else configured_key
-        source = "explicit" if explicit_api_key else configured_source
+        explicit_url = str(cfg.get("base_url") or "").strip().rstrip("/")
+        classify_destination(explicit_url)
+    url, key, source = _configured_pair(file_cfg, explicit_url)
+    url = url.rstrip("/") if url else None
+    if explicit_api_key:
+        key = _blank(cfg.get("api_key"))
+        source = "explicit"
 
     kind = _kind_or_none(url) if url else "official"
     if kind == "oxr":

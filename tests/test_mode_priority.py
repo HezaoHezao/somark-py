@@ -1,7 +1,7 @@
 import os
 from unittest.mock import patch
 
-from somark._config import OXR_DEFAULT_BASE_URL, resolve_config
+from somark._config import OXR_DEFAULT_BASE_URL, has_official_credentials, resolve_config
 
 
 def _resolved(**kwargs):
@@ -182,3 +182,22 @@ def test_fresh_install_uses_auto():
     assert cfg["request_blocked"]
     assert cfg["base_url"] in ("", None)
     assert cfg["api_key"] is None
+
+
+def test_address_overrides_respect_the_saved_key_origin():
+    saved = {"base_url": "https://private.example/api/v1", "api_key": "local-key"}
+    other = "https://other.example/api/v1"
+    for name in ("SOMARK_BASE_URL", "SOMARK_API_BASE_URL"):
+        cfg = _with({name: other}, saved)
+        assert cfg["base_url"] == other
+        assert cfg["api_key"] is None
+        assert cfg["api_key_source"] is None
+        assert _with({name: other}, saved, base_url=other)["api_key"] is None
+        assert _with({name: other}, saved, api_key="explicit")["api_key"] == "explicit"
+        assert _with({name: "https://somark.cn/api/v1"}, saved)["api_key"] is None
+        with patch.dict(os.environ, {name: "https://somark.cn/api/v1"}, clear=True):
+            with patch("somark._config._load_toml_config", return_value=saved):
+                assert not has_official_credentials()
+        assert _with({name: "https://private.example/api/v2"}, saved)["api_key"] == "local-key"
+        assert _with({name: other}, saved, base_url=saved["base_url"])["api_key"] == "local-key"
+        assert _with({name: other, "SOMARK_API_KEY": "new-key"}, saved)["api_key"] == "new-key"
