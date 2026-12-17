@@ -14,6 +14,20 @@ This repository is the Python implementation of the shared SoMark SDK + CLI cont
 pip install somark
 ```
 
+## CLI
+
+```bash
+somark login
+somark login --region cn
+somark login --region ai
+somark login --api-key sk-...
+somark use api
+somark use oxr
+somark auth status
+```
+
+`login` opens the browser. Without `--region`, the site follows this machine's language (Chinese: China site; otherwise global site), prompts are shown in the same language, and the output tells you how to switch sites. `SOMARK_LANG=zh|en` overrides the detection. After you confirm a project, the CLI stores that session in the system credential store. `login --api-key` imports an existing key without the browser. When both are present, the one configured later is used. `use` switches `api` (official API), `oxr`, or `private`. `auth status` reports whether the active tier is ready.
+
 ## Documentation
 
 Read the official documentation at [docs.somark.tech/documentation](https://docs.somark.tech/open-source-tools).
@@ -23,7 +37,7 @@ The docs cover authentication, CLI usage, SDK examples, async tasks, local previ
 ## Requirements
 
 - Python 3.10+
-- A SoMark API key for remote parsing and usage queries
+- Remote parsing and `somark usage` need an application session or a SoMark API key. `somark usage` reports remaining pages for the whole account, plus successful pages used by each project. Dates and `--project-id` filter only the usage, not the remaining pages
 - No API key required for local PDF utilities or SoMarkDown preview
 - Docker/Ubuntu PDF rendering may require system libraries: `apt-get install -y --no-install-recommends libxcb1 libgl1 libglib2.0-0`
 

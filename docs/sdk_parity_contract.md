@@ -24,11 +24,36 @@ Supported config keys are `api_key`, `base_url`, `timeout`, and `max_retries`.
 `https://`. Config files written by SDK helpers should use private permissions
 where the platform supports POSIX file modes.
 
+The address is `SOMARK_BASE_URL`, then `SOMARK_API_BASE_URL`, then `base_url`
+from the file. The key is `SOMARK_API_KEY`, then `api_key` from the file.
+
 The shared defaults are:
 
-- `base_url`: `https://somark.tech/api/v1`
+- `base_url`: `https://somark.cn/api/v1`
 - `timeout`: `60`
 - `max_retries`: `2`
+
+### Tiers
+
+There is one address and one key, and the address decides the tier.
+
+- `api` (no address, or an official one): official SoMark, with the browser
+  session or an API key. Official hosts must use `https://`.
+- `oxr` (`free-oxr.somark.cn` or `.ai`): the free tier, with no credential.
+  SDKs refuse a file over 10 MB, a PDF over 20 pages or with an unreadable
+  page count, and suffixes other than `.pdf`, `.png`, `.jpg`, `.jpeg`, `.bmp`,
+  `.tif`, `.tiff`, `.webp`, before sending; they never truncate.
+- `private` (any other address): that deployment, with the key if there is one.
+
+When the environment or an individual call overrides the address, a key saved
+with an address is used only if both addresses share an origin or both are
+official. An explicit key takes precedence over the saved key.
+
+Switching tiers or sites drops the login, the saved address and the saved key,
+and ignores the current values of the environment variables until they change.
+
+A request the tier cannot make fails before it is sent, with a hint to
+`somark login` or `somark login --url`.
 
 ## Parse Output Formats
 
