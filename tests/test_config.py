@@ -30,7 +30,7 @@ def test_resolve_config_defaults():
         with patch("somark._config._load_toml_config", return_value={}):
             cfg = resolve_config()
     assert cfg["api_key"] is None
-    assert cfg["active_mode"] == "auto"
+    assert cfg["active_mode"] == "api"
     assert cfg["request_blocked"]
     assert cfg["base_url"] in ("", None)
     assert cfg["base_url"] != DEFAULT_BASE_URL

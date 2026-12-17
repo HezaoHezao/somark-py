@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import hashlib
+import json
 import os
 from pathlib import Path
 import re
@@ -9,7 +11,12 @@ from urllib.parse import urlparse
 
 # 国内站（默认）；国外站见 OFFICIAL_REGION_BASE_URLS["ai"]
 DEFAULT_BASE_URL = "https://somark.cn/api/v1"
-OXR_DEFAULT_BASE_URL = "https://free-oxr.somark.cn/api/v1"
+# 免费档（OXR）：国内站和国外站各一个入口
+OXR_BASE_URLS = {
+    "cn": "https://free-oxr.somark.cn/api/v1",
+    "ai": "https://free-oxr.somark.ai/api/v1",
+}
+OXR_DEFAULT_BASE_URL = OXR_BASE_URLS["cn"]
 OFFICIAL_REGION_BASE_URLS = {
     "cn": "https://somark.cn/api/v1",
     "ai": "https://somark.ai/api/v1",
@@ -20,7 +27,6 @@ OFFICIAL_REGION_WORKBENCH = {
 }
 DEFAULT_TIMEOUT = 60.0
 DEFAULT_MAX_RETRIES = 2
-VALID_ACTIVE_MODES = ("auto", "oxr", "private")
 # OXR free-tier hard limits (client-side guard; do not silently truncate)
 OXR_MAX_FILE_BYTES = 10 * 1024 * 1024
 OXR_MAX_PAGES = 20
@@ -147,13 +153,6 @@ def _parse_optional_str(value: Any) -> Optional[str]:
     return str(value)
 
 
-def _parse_active_mode(value: Any) -> Optional[str]:
-    text = _parse_optional_str(value)
-    if text == "api":
-        return "auto"
-    return text
-
-
 def _parse_str(value: Any) -> str:
     return str(value)
 
@@ -173,13 +172,6 @@ def _validate_any(_key: str, _value: Any) -> None:
 def _validate_base_url(key: str, value: Any) -> None:
     if value is not None and not str(value).startswith(("http://", "https://")):
         raise ValueError(f'Invalid {key} "{value}". Must start with http:// or https://')
-
-
-def _validate_active_mode(key: str, value: Any) -> None:
-    if value is None or value == "":
-        return
-    if str(value) not in VALID_ACTIVE_MODES:
-        raise ValueError(f'Invalid {key} "{value}". Must be one of: {", ".join(VALID_ACTIVE_MODES)}')
 
 
 def _mask_identity(value: str) -> str:
@@ -244,40 +236,6 @@ CONFIG_SCHEMA: tuple[ConfigEntry, ...] = (
         formatter=_format_default,
         show_when_unset=True,
     ),
-    ConfigEntry(
-        key="private_base_url",
-        env_var="SOMARK_PRIVATE_BASE_URL",
-        option_key="private_base_url",
-        default=None,
-        parser=_parse_optional_str,
-        validator=_validate_base_url,
-        masker=_mask_identity,
-        formatter=_format_default,
-        show_when_unset=False,
-    ),
-    ConfigEntry(
-        key="private_api_key",
-        env_var="SOMARK_PRIVATE_API_KEY",
-        option_key="private_api_key",
-        default=None,
-        parser=_parse_optional_str,
-        validator=_validate_any,
-        masker=_mask_api_key,
-        formatter=_format_default,
-        show_when_unset=False,
-    ),
-    ConfigEntry(
-        key="active_mode",
-        # File-only. Tier changes go through `somark use`, not an environment variable.
-        env_var="",
-        option_key="active_mode",
-        default=None,
-        parser=_parse_active_mode,
-        validator=_validate_active_mode,
-        masker=_mask_identity,
-        formatter=_format_default,
-        show_when_unset=False,
-    ),
     *(
         ConfigEntry(
             key=key,
@@ -327,10 +285,6 @@ def _resolve_entry(
     if entry.option_key in explicit_options and explicit_options[entry.option_key] is not None:
         raw_value = explicit_options[entry.option_key]
         source = "explicit"
-    elif entry.key == "private_api_key" and "private_api_key" in file_cfg:
-        # A stored empty string means the user cleared the key; env must not restore it.
-        raw_value = file_cfg.get("private_api_key")
-        source = "file"
     elif entry.env_var and os.environ.get(entry.env_var):
         raw_value = os.environ[entry.env_var]
         source = "env"
@@ -371,7 +325,7 @@ OFFICIAL_API_HOSTS = {
 
 
 def is_oxr_endpoint(url: Optional[str]) -> bool:
-    return (url or "").rstrip("/") == OXR_DEFAULT_BASE_URL.rstrip("/")
+    return (url or "").strip().rstrip("/") in OXR_BASE_URLS.values()
 
 
 def is_official_api_host(url: Optional[str]) -> bool:
@@ -405,9 +359,8 @@ def classify_destination(url: str) -> str:
     return "private"
 
 
-def allows_missing_api_key(base_url: Optional[str], private_base_url: Optional[str] = None) -> bool:
+def allows_missing_api_key(base_url: Optional[str]) -> bool:
     """No user key is valid only for the free OXR endpoint or a non-official host."""
-    del private_base_url
     if not isinstance(base_url, str):
         return False
     base = base_url.strip()
@@ -418,114 +371,165 @@ def allows_missing_api_key(base_url: Optional[str], private_base_url: Optional[s
     return not is_official_api_host(base)
 
 
-AUTO_LOGIN_HINT = "active_mode=auto requires an API key and official base_url. Run: somark login"
+AUTO_LOGIN_HINT = "The official SoMark API needs a login or an API key. Run: somark login"
 OFFICIAL_HTTPS_HINT = "official host must use https://"
-PRIVATE_URL_HINT = "active_mode=private requires private_base_url. Run: somark login --url <private-base>"
+# 旧分支写过的档位字段。现在只认 base_url 和 api_key 这一对，切换和 logout 时一并删掉
+LEGACY_TIER_KEYS = ("active_mode", "private_base_url", "private_api_key")
 
 
-def _same_url(left: Optional[str], right: Optional[str]) -> bool:
-    return (left or "").rstrip("/") == (right or "").rstrip("/")
+def _origin(url: str) -> tuple:
+    parsed = urlparse(str(url or "").strip())
+    scheme = (parsed.scheme or "").lower()
+    try:
+        port = parsed.port or {"https": 443, "http": 80}.get(scheme)
+    except ValueError:
+        port = None
+    return scheme, (parsed.hostname or "").lower(), port
 
 
-def _apply_active_mode(
+def _key_follows(configured: Optional[str], target: str) -> bool:
+    """配置的 Key 能否跟着这次另给的地址走。
+
+    没配地址的 Key 和 0.1.0 一样跟着走。配了地址的只跟到同一处：同源，或两边都是官网。
+    """
+    if not configured:
+        return True
+    if _kind_or_none(configured) == "official" and _kind_or_none(target) == "official":
+        return True
+    return _origin(configured) == _origin(target)
+
+
+# 换档或换站时记下这些变量当时的值。值不变就不再当作配置，用户改过之后才重新生效。
+ENV_HOLD_NAMES = ("SOMARK_API_KEY", "SOMARK_BASE_URL", "SOMARK_API_BASE_URL")
+
+
+def _hold_path() -> Path:
+    return CONFIG_DIR / "env-hold.json"
+
+
+def _read_hold() -> dict:
+    path = _hold_path()
+    if not path.exists():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _write_hold(data: dict) -> None:
+    path = _hold_path()
+    if not data:
+        if path.exists():
+            path.unlink()
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data), encoding="utf-8")
+    try:
+        path.chmod(0o600)
+    except OSError:
+        pass
+
+
+def _digest(value: str) -> str:
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
+def hold_env(*names: str) -> None:
+    """停用这些环境变量里现在的值。没写名字就停用地址和 Key。"""
+    current = _read_hold()
+    for name in names or ENV_HOLD_NAMES:
+        raw = os.environ.get(name, "")
+        if str(raw).strip():
+            current[name] = _digest(str(raw))
+        else:
+            current.pop(name, None)
+    _write_hold(current)
+
+
+def env_value(name: str) -> Optional[str]:
+    """环境变量的值。换档或换站时记下的原值返回 None，直到用户改掉或删掉它。"""
+    raw = os.environ.get(name, "")
+    text = str(raw).strip()
+    held = _read_hold()
+    digest = held.get(name)
+    if not isinstance(digest, str):
+        return text or None
+    if text and digest == _digest(str(raw)):
+        return None
+    held.pop(name, None)
+    _write_hold(held)
+    return text or None
+
+
+def held_env_names() -> list[str]:
+    """仍被停用的环境变量名。"""
+    names = []
+    for name in ENV_HOLD_NAMES:
+        raw = os.environ.get(name, "")
+        if str(raw).strip() and env_value(name) is None and str(raw).strip():
+            names.append(name)
+    return names
+
+
+def _configured_pair(file_cfg: dict) -> tuple[Optional[str], Optional[str], Optional[str]]:
+    """配置的地址和 Key，和 0.1.0 一样逐项取：环境变量优先于配置文件。返回 (地址, Key, Key 的来源)。"""
+    url = (
+        env_value("SOMARK_BASE_URL")
+        or env_value("SOMARK_API_BASE_URL")
+        or _blank(file_cfg.get("base_url"))
+    )
+    env_key = env_value("SOMARK_API_KEY")
+    if env_key:
+        return url, env_key, "env"
+    file_key = _blank(file_cfg.get("api_key"))
+    return url, file_key, "file" if file_key else None
+
+
+def _apply_pair(
     cfg: dict[str, Any],
-    sources: dict[str, str],
     *,
     explicit_api_key: bool,
     explicit_base_url: bool,
     file_cfg: dict,
 ) -> dict[str, Any]:
-    """Mode picks the destination. A key never changes the host by itself."""
-    file_mode = cfg.get("active_mode") if sources.get("active_mode") == "file" else None
-    if file_mode == "api":
-        file_mode = "auto"
-    file_base = _blank(file_cfg.get("base_url"))
-    if file_base and not explicit_base_url and sources.get("base_url") == "env":
-        cfg["base_url"] = file_base
-        sources["base_url"] = "file"
+    """一个地址、一个 Key，地址决定档位：没有或官网 → api，免费档地址 → oxr，其他 → private。
 
-    chosen_key = _blank(cfg.get("api_key")) if explicit_api_key else None
+    配置的这一对照 0.1.0 原样使用。这次调用另给的地址（--base-url、SoMark(base_url=...)）
+    带上配置的 Key，除非配置里的 Key 写明了另一处地址：配了官网地址的 Key 不跟去私有部署，
+    配了私有地址的 Key 不跟去官网或别的私有部署。
+    """
+    configured_url, configured_key, configured_source = _configured_pair(file_cfg)
     cfg["request_blocked"] = None
-
     if explicit_base_url:
-        url = str(cfg.get("base_url") or "")
-        kind = classify_destination(url)
-        cfg["base_url"] = url.rstrip("/")
-        cfg["active_mode"] = file_mode or ("private" if kind == "private" else "auto")
-        if kind == "oxr":
-            cfg["base_url"] = OXR_DEFAULT_BASE_URL
-            cfg["api_key"] = None
-            return cfg
-        if kind == "official":
-            if explicit_api_key:
-                cfg["api_key"] = chosen_key
-                return cfg
-            saved_key = _blank(file_cfg.get("api_key"))
-            if saved_key is None and sources.get("api_key") == "env":
-                saved_key = _blank(cfg.get("api_key"))
-            saved_official = file_base if file_base and _kind_or_none(file_base) == "official" else None
-            if saved_official and _same_url(saved_official, url) and saved_key:
-                cfg["api_key"] = saved_key
-                return cfg
-            cfg["api_key"] = None
-            cfg["request_blocked"] = AUTO_LOGIN_HINT
-            return cfg
-        private_url = _blank(cfg.get("private_base_url"))
-        if explicit_api_key:
-            cfg["api_key"] = chosen_key
-        elif private_url and _same_url(private_url, url):
-            cfg["api_key"] = _blank(cfg.get("private_api_key"))
-        else:
-            cfg["api_key"] = None
-        return cfg
+        url: Optional[str] = str(cfg.get("base_url") or "").strip().rstrip("/")
+        classify_destination(url)  # 不是 http(s) 或官网用了 http:// 时直接报错
+        follows = _key_follows(configured_url, url)
+        key = _blank(cfg.get("api_key")) if explicit_api_key else (configured_key if follows else None)
+        source = "explicit" if explicit_api_key else (configured_source if key else None)
+    else:
+        url = configured_url.rstrip("/") if configured_url else None
+        key = _blank(cfg.get("api_key")) if explicit_api_key else configured_key
+        source = "explicit" if explicit_api_key else configured_source
 
-    if file_mode == "oxr":
-        cfg["active_mode"] = "oxr"
-        cfg["base_url"] = OXR_DEFAULT_BASE_URL
-        cfg["api_key"] = None
+    kind = _kind_or_none(url) if url else "official"
+    if kind == "oxr":
+        cfg.update(active_mode="oxr", base_url=url, api_key=None, api_key_source=None)
         return cfg
-
-    legacy_private = file_mode is None and bool(file_base) and _kind_or_none(file_base) == "private"
-    if file_mode == "private" or legacy_private:
-        cfg["active_mode"] = "private"
-        private_url = _blank(cfg.get("private_base_url"))
-        if legacy_private and not private_url:
-            cfg["base_url"] = file_base.rstrip("/") if file_base else ""
-            cfg["api_key"] = chosen_key if explicit_api_key else _blank(cfg.get("private_api_key"))
-            return cfg
-        if not private_url:
-            cfg["base_url"] = ""
-            cfg["api_key"] = None
-            cfg["request_blocked"] = PRIVATE_URL_HINT
-            return cfg
-        if _plaintext_official(private_url):
-            cfg["base_url"] = ""
-            cfg["api_key"] = None
-            cfg["request_blocked"] = OFFICIAL_HTTPS_HINT
-            return cfg
-        cfg["base_url"] = private_url
-        cfg["api_key"] = chosen_key if explicit_api_key else _blank(cfg.get("private_api_key"))
+    if kind == "private":
+        cfg.update(active_mode="private", base_url=url, api_key=key, api_key_source=source if key else None)
         return cfg
-
-    cfg["active_mode"] = "auto"
-    base_source = sources.get("base_url")
-    base_value = _blank(cfg.get("base_url")) if base_source in {"file", "env"} else None
-    key = chosen_key if explicit_api_key else (
-        _blank(cfg.get("api_key")) if sources.get("api_key") in {"file", "env", "explicit"} else None
-    )
-    if not base_value and key:
-        base_value = DEFAULT_BASE_URL
-    if base_value and key and _kind_or_none(base_value) == "official":
-        cfg["base_url"] = base_value.rstrip("/")
-        cfg["api_key"] = key
+    cfg["active_mode"] = "api"
+    if kind is None:
+        # 配置里的官网地址写成了 http://：不发请求，也不带 Key
+        cfg.update(base_url="", api_key=None, api_key_source=None, request_blocked=OFFICIAL_HTTPS_HINT)
         return cfg
-    if file_mode is None and base_source == "env" and base_value and key and _kind_or_none(base_value) == "private":
-        cfg["base_url"] = base_value.rstrip("/")
-        cfg["api_key"] = key
+    if key:
+        cfg.update(base_url=url or DEFAULT_BASE_URL, api_key=key, api_key_source=source)
         return cfg
-    cfg["base_url"] = ""
-    cfg["api_key"] = None
-    cfg["request_blocked"] = OFFICIAL_HTTPS_HINT if _plaintext_official(base_value) else AUTO_LOGIN_HINT
+    # 没有 Key：只能用应用授权。地址跟会话走，除非这次调用另给了地址
+    cfg.update(base_url=url if explicit_base_url else "", api_key=None, api_key_source=None, request_blocked=AUTO_LOGIN_HINT)
     return cfg
 
 
@@ -543,74 +547,33 @@ def resolve_config(
         "max_retries": max_retries,
     }
     cfg: dict[str, Any] = {}
-    sources: dict[str, str] = {}
     for entry in CONFIG_SCHEMA:
-        value, source = _resolve_entry(entry, explicit_options=explicit_options, file_cfg=file_cfg)
+        value, _source = _resolve_entry(entry, explicit_options=explicit_options, file_cfg=file_cfg)
         cfg[entry.key] = value
-        sources[entry.key] = source
-    return _apply_active_mode(
+    return _apply_pair(
         cfg,
-        sources,
         explicit_api_key=api_key is not None,
         explicit_base_url=base_url is not None,
         file_cfg=file_cfg,
     )
 
 
-def has_official_api_key() -> bool:
-    if os.environ.get("SOMARK_API_KEY"):
-        return True
-    return bool(_load_toml_config().get("api_key"))
-
-
 def has_official_credentials() -> bool:
-    """Official auto mode can use an API key: one is set, and the saved host is official or unset.
-
-    An unset host means the default official one, the same as resolve_config does for auto mode.
-    A browser login is not an API key: the CLI checks the saved session separately.
-    """
-    file_cfg = _load_toml_config()
-    base = _blank(file_cfg.get("base_url"))
-    if base:
-        try:
-            if classify_destination(base) != "official":
-                return False
-        except ValueError:
-            return False
-    if _blank(file_cfg.get("api_key")):
-        return True
-    return bool(_blank(os.environ.get("SOMARK_API_KEY")))
+    """配置的这一对是官网的，并且有 Key。"""
+    url, key, _source = _configured_pair(_load_toml_config())
+    return bool(key) and (not url or _kind_or_none(url) == "official")
 
 
-def has_private_credentials() -> bool:
-    """Ready when a private URL is set. Official hosts still require a key."""
-    file_cfg = _load_toml_config()
-    url = _blank(os.environ.get("SOMARK_PRIVATE_BASE_URL") or file_cfg.get("private_base_url"))
-    if not url:
-        return False
-    if is_official_api_host(url):
-        file_key = file_cfg.get("private_api_key")
-        if file_key is not None:
-            return bool(_blank(file_key))
-        return bool(_blank(os.environ.get("SOMARK_PRIVATE_API_KEY")))
-    return True
+def oxr_base_url(site: str) -> str:
+    return OXR_BASE_URLS.get(site, OXR_DEFAULT_BASE_URL)
 
 
-def get_mode_readiness() -> dict[str, Any]:
-    cfg = resolve_config()
-    file_cfg = _load_toml_config()
-    api_base = _blank(file_cfg.get("base_url")) or ""
-    if api_base and is_oxr_endpoint(api_base):
-        api_base = ""
-    return {
-        "active_mode": cfg["active_mode"],
-        "auto": {"ready": has_official_credentials(), "base_url": api_base or "(not set)"},
-        "oxr": {"ready": True, "base_url": OXR_DEFAULT_BASE_URL},
-        "private": {
-            "ready": has_private_credentials(),
-            "base_url": file_cfg.get("private_base_url"),
-        },
-    }
+def write_pair(base_url: Optional[str], api_key: Optional[str] = None) -> None:
+    """换一对地址和 Key：先删掉配置文件里原来的，再写新的。没给的就不写。"""
+    clear_config("api_key", "base_url", *LEGACY_TIER_KEYS)
+    values = {k: v for k, v in {"base_url": base_url, "api_key": api_key}.items() if v}
+    if values:
+        save_config(**values)
 
 
 def save_config(**kwargs) -> None:

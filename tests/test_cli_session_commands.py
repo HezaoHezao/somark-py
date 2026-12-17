@@ -52,7 +52,7 @@ def _save_session(**overrides):
     values.update(overrides)
     session = _session(**values)
     SessionStore().save(session)
-    save_config(session_site=session.site, session_client_id=session.client_id, active_mode="auto")
+    save_config(session_site=session.site, session_client_id=session.client_id)
     return session
 
 
@@ -177,10 +177,10 @@ def test_usage_with_filters_lists_projects_and_keeps_the_balance_account_wide(mo
                 **USAGE_OK["data"],
                 "usage": {
                     "range": {"start_date": None, "end_date": "2026-12-10"},
-                    "total_pages": 163,
+                    "consumed_total_pages": 163,
                     "projects": [
-                        {"project_id": "prj_60", "project_name": "合同解析", "total_pages": 63},
-                        {"project_id": None, "project_name": None, "total_pages": 100},
+                        {"project_id": "prj_60", "project_name": "合同解析", "consumed_pages": 63},
+                        {"project_id": None, "project_name": None, "consumed_pages": 100},
                     ],
                 },
             },
@@ -517,15 +517,15 @@ def test_status_with_only_a_session_prints_only_that_one(monkeypatch):
     assert "应用授权：项目 默认项目（prj_123）" in result.output
 
 
-def test_browser_login_can_switch_back_to_auto_after_oxr(monkeypatch):
+def test_switching_to_oxr_and_back_requires_a_new_login(monkeypatch):
     monkeypatch.delenv("SOMARK_API_KEY", raising=False)
-    session = _save_session()
+    _save_session()
     assert runner.invoke(_app(), ["use", "oxr"]).exit_code == 0
 
-    switched = runner.invoke(_app(), ["use", "auto"])
-    assert switched.exit_code == 0, switched.output
-    shown = runner.invoke(_app(), ["use"])
-    assert f"auto     ready=True  base_url={session.base_url}" in shown.output
+    switched = runner.invoke(_app(), ["use", "api"])
+    assert switched.exit_code == 1, switched.output
+    assert "somark login" in switched.output
+    assert "active_mode=api" in runner.invoke(_app(), ["use"]).output
 
 
 def test_status_is_english_in_a_foreign_locale(monkeypatch):
@@ -609,7 +609,7 @@ def test_base_url_to_another_host_never_receives_the_bearer_token(monkeypatch, t
 
 
 def test_base_url_to_another_host_follows_the_same_key_rules_as_without_a_session(monkeypatch, tmp_path):
-    """会话被跳过后，凭证规则与没有会话时一致：显式 --base-url 到非官网主机不隐式带官网 Key。"""
+    """会话被跳过后，凭证规则与没有会话时一致：没配地址的 Key 和 0.1.0 一样跟着 --base-url 走。"""
     _save_session()
     monkeypatch.setenv("SOMARK_API_KEY", "sk-older-key-0000")
     seen = []
@@ -624,7 +624,24 @@ def test_base_url_to_another_host_follows_the_same_key_rules_as_without_a_sessio
     host, auth, body = seen[0]
     assert host == "other.example"
     assert auth is None
-    assert b"sk-older-key-0000" not in body
+    assert b"sk-older-key-0000" in body
+
+
+def test_a_key_configured_with_the_official_address_does_not_follow_base_url_elsewhere(monkeypatch, tmp_path):
+    save_config(base_url="https://somark.cn/api/v1", api_key="sk-official-key-0000")
+    seen = []
+
+    def handler(request: httpx.Request):
+        seen.append((request.url.host, request.headers.get("authorization"), request.content))
+        return httpx.Response(200, json=PARSE_OK)
+
+    _serve(monkeypatch, handler)
+    result = runner.invoke(_app(), ["--base-url", "https://other.example/api/v1", "parse", str(_pdf(tmp_path))])
+    assert result.exit_code == 0, result.output
+    host, auth, body = seen[0]
+    assert host == "other.example"
+    assert auth is None
+    assert b"sk-official-key-0000" not in body
 
 
 def test_base_url_on_the_same_origin_keeps_using_the_session(monkeypatch, tmp_path):

@@ -21,12 +21,12 @@ somark login
 somark login --region cn
 somark login --region ai
 somark login --api-key sk-...
-somark use auto
+somark use api
 somark use oxr
 somark auth status
 ```
 
-`login` 打开浏览器。不带 `--region` 时按本机语言选站（中文环境走国内站，其他走国外站），提示语言同样跟随本机，输出里会告诉你怎么切换站点。可用 `SOMARK_LANG=zh|en` 强制指定。确认项目后，CLI 把这次会话放进系统凭据库。`login --api-key` 不打开浏览器，导入已有 Key。两样都在时，后配置的优先。`use` 在 `auto`（官网 API）、`oxr`、`private` 之间切换。`auth status` 查看当前档是否可用。
+`login` 打开浏览器。不带 `--region` 时按本机语言选站（中文环境走国内站，其他走国外站），提示语言同样跟随本机，输出里会告诉你怎么切换站点。可用 `SOMARK_LANG=zh|en` 强制指定。确认项目后，CLI 把这次会话放进系统凭据库。`login --api-key` 不打开浏览器，导入已有 Key。两样都在时，后配置的优先。`use` 在 `api`（官网 API）、`oxr`、`private` 之间切换。`auth status` 查看当前档是否可用。
 
 ## 文档
 

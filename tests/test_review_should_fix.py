@@ -71,7 +71,7 @@ def test_auth_status_json_is_one_line(tmp_path, monkeypatch):
     monkeypatch.setattr("somark._config.CONFIG_FILE", config)
     long_url = "https://private.example/" + ("x" * 180)
     config.write_text(
-        f'active_mode = "private"\nprivate_base_url = "{long_url}"\nprivate_api_key = ""\n',
+        f'base_url = "{long_url}"\n',
         encoding="utf-8",
     )
     result = runner.invoke(_app(), ["auth", "status", "--output", "json"])

@@ -28,11 +28,10 @@ def _require_parser_credentials(http) -> None:
     if getattr(http, "api_key", None):
         return
     base = getattr(http, "base_url", None) or ""
-    private_url = getattr(http, "private_base_url", None)
-    if allows_missing_api_key(base, private_url):
+    if allows_missing_api_key(base):
         return
     if not str(base).strip():
-        raise AuthenticationError("active_mode=private requires private_base_url. Run: somark login --url <private-base>")
+        raise AuthenticationError("No SoMark API address. Run: somark login")
     raise AuthenticationError("api_key is required for parser operations.")
 from somark._warnings import collect_api_warnings, emit_warnings
 from somark.resources._parse_core import (

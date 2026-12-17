@@ -91,7 +91,7 @@ app.command(
 app.command(
     "use",
     context_settings=HELP_CONTEXT_SETTINGS,
-    epilog=examples("somark use auto", "somark use oxr", "somark use private", "somark use"),
+    epilog=examples("somark use api", "somark use oxr", "somark use private", "somark use"),
 )(use)
 app.add_typer(auth_app, name="auth")
 # WorkBuddy cli.json unAuth + Skill 使用顶层 logout；auth logout 仍可用

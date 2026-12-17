@@ -55,10 +55,10 @@ def test_usage_posts_project_and_dates_and_keeps_balance_account_wide():
                 "dashboard_url": "https://somark.cn/workbench",
                 "usage": {
                     "range": {"start_date": "2026-11-11", "end_date": "2026-12-10"},
-                    "total_pages": 63,
+                    "consumed_total_pages": 63,
                     "projects": [
-                        {"project_id": "prj_60", "project_name": "合同解析", "total_pages": 63},
-                        {"project_id": None, "project_name": None, "total_pages": 4},
+                        {"project_id": "prj_60", "project_name": "合同解析", "consumed_pages": 63},
+                        {"project_id": None, "project_name": None, "consumed_pages": 4},
                     ],
                 },
             },

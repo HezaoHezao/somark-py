@@ -21,12 +21,12 @@ somark login
 somark login --region cn
 somark login --region ai
 somark login --api-key sk-...
-somark use auto
+somark use api
 somark use oxr
 somark auth status
 ```
 
-`login` opens the browser. Without `--region`, the site follows this machine's language (Chinese: China site; otherwise global site), prompts are shown in the same language, and the output tells you how to switch sites. `SOMARK_LANG=zh|en` overrides the detection. After you confirm a project, the CLI stores that session in the system credential store. `login --api-key` imports an existing key without the browser. When both are present, the one configured later is used. `use` switches `auto` (official API), `oxr`, or `private`. `auth status` reports whether the active tier is ready.
+`login` opens the browser. Without `--region`, the site follows this machine's language (Chinese: China site; otherwise global site), prompts are shown in the same language, and the output tells you how to switch sites. `SOMARK_LANG=zh|en` overrides the detection. After you confirm a project, the CLI stores that session in the system credential store. `login --api-key` imports an existing key without the browser. When both are present, the one configured later is used. `use` switches `api` (official API), `oxr`, or `private`. `auth status` reports whether the active tier is ready.
 
 ## Documentation
 

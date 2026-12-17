@@ -250,14 +250,14 @@ def _usage_block(api_data: dict) -> Optional[dict]:
         projects.append({
             "project_id": None if project_id is None else str(project_id),
             "project_name": "" if item.get("project_name") is None else str(item.get("project_name")),
-            "total_pages": int(item.get("total_pages") or 0),
+            "total_pages": int(item.get("consumed_pages", item.get("total_pages")) or 0),
         })
     return {
         "range": {
             "start_date": window.get("start_date"),
             "end_date": window.get("end_date"),
         },
-        "total_pages": int(raw.get("total_pages") or 0),
+        "total_pages": int(raw.get("consumed_total_pages", raw.get("total_pages")) or 0),
         "projects": projects,
     }
 

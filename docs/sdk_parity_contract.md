@@ -19,17 +19,13 @@ Configuration resolution precedence is:
 3. `~/.somark/config.toml`.
 4. SDK defaults.
 
-Supported config keys are `api_key`, `base_url`, `timeout`, `max_retries`,
-`private_base_url`, `private_api_key`, and `active_mode`.
+Supported config keys are `api_key`, `base_url`, `timeout`, and `max_retries`.
 `base_url` values written by config commands must start with `http://` or
 `https://`. Config files written by SDK helpers should use private permissions
 where the platform supports POSIX file modes.
 
-Exceptions to the precedence: `active_mode` is read only from the file.
-`private_api_key` saved in the file, even empty, wins over
-`SOMARK_PRIVATE_API_KEY`. `SOMARK_API_BASE_URL` is a fallback for `base_url`
-after `SOMARK_BASE_URL`, and a `base_url` saved in the file wins over both
-unless an explicit option names one.
+The address is `SOMARK_BASE_URL`, then `SOMARK_API_BASE_URL`, then `base_url`
+from the file. The key is `SOMARK_API_KEY`, then `api_key` from the file.
 
 The shared defaults are:
 
@@ -39,20 +35,24 @@ The shared defaults are:
 
 ### Tiers
 
-`active_mode` picks where requests go. A key never changes the host by itself.
+There is one address and one key, and the address decides the tier.
 
-- `auto` (default; `api` is an alias): official SoMark, with the browser
+- `api` (no address, or an official one): official SoMark, with the browser
   session or an API key. Official hosts must use `https://`.
-- `oxr`: the free tier at `https://free-oxr.somark.cn/api/v1`, with no
-  credential. SDKs refuse a file over 10 MB, a PDF over 20 pages or with an
-  unreadable page count, and suffixes other than `.pdf`, `.png`, `.jpg`,
-  `.jpeg`, `.bmp`, `.tif`, `.tiff`, `.webp`, before sending; they never
-  truncate.
-- `private`: `private_base_url`, with `private_api_key` or no key.
+- `oxr` (`free-oxr.somark.cn` or `.ai`): the free tier, with no credential.
+  SDKs refuse a file over 10 MB, a PDF over 20 pages or with an unreadable
+  page count, and suffixes other than `.pdf`, `.png`, `.jpg`, `.jpeg`, `.bmp`,
+  `.tif`, `.tiff`, `.webp`, before sending; they never truncate.
+- `private` (any other address): that deployment, with the key if there is one.
 
-An official API key is never sent to a host outside SoMark. An explicit base
-URL decides the tier for that call. A request the tier cannot make fails before
-it is sent, with a hint to `somark login` or `somark login --url`.
+An address given for one call takes the configured key, unless the key was
+configured next to another place: the same origin, or both official, counts as
+the same place. Switching tiers or sites drops the login, the saved address and
+the saved key, and ignores the current values of the environment variables
+until they change.
+
+A request the tier cannot make fails before it is sent, with a hint to
+`somark login` or `somark login --url`.
 
 ## Parse Output Formats
 

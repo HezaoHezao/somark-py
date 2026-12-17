@@ -110,7 +110,7 @@ def test_fresh_parse_is_blocked_before_http(isolated, tmp_path):
     client.close()
     assert seen == {}
     cfg = resolve_config()
-    assert cfg["active_mode"] == "auto"
+    assert cfg["active_mode"] == "api"
     assert cfg["base_url"] == ""
     assert cfg["api_key"] is None
 
@@ -143,7 +143,7 @@ def test_login_no_open_saves_browser_credentials(isolated):
     assert started.call_args.kwargs["origin"] == "https://somark.cn"
     assert "device_label" in started.call_args.kwargs
     cfg = resolve_config()
-    assert cfg["active_mode"] == "auto"
+    assert cfg["active_mode"] == "api"
     saved = _read_config(isolated)
     assert 'base_url = "https://somark.cn/api/v1"' in saved
     assert "api_key" not in saved
@@ -289,7 +289,7 @@ def test_auth_status_json_and_logout(isolated):
     assert status.exit_code == 0, status.output
     payload = json.loads(status.stdout.strip())
     assert payload["logged_in"] is True
-    assert payload["active_mode"] == "auto"
+    assert payload["active_mode"] == "api"
     assert payload["base_url"] == "https://somark.cn/api/v1"
     assert "\n" not in status.stdout.strip()
 
@@ -299,23 +299,55 @@ def test_auth_status_json_and_logout(isolated):
     body = json.loads(again.stdout.strip())
     assert again.exit_code == 1
     assert body["logged_in"] is False
-    assert body["active_mode"] == "auto"
+    assert body["active_mode"] == "api"
     assert "sk-official" not in _read_config(isolated)
 
 
-def test_use_lists_modes_and_api_alias_means_auto(isolated):
-    _write_config(
-        isolated,
-        'active_mode = "auto"\napi_key = "sk-official"\nbase_url = "https://somark.cn/api/v1"\n',
-    )
+def test_use_shows_the_tier_and_api_alias_means_auto(isolated):
+    _write_config(isolated, 'api_key = "sk-official"\nbase_url = "https://somark.cn/api/v1"\n')
     shown = runner.invoke(_app(), ["use"])
     assert shown.exit_code == 0, shown.output
-    assert "active_mode = auto" in shown.output
-    assert "oxr" in shown.output and "private" in shown.output
+    assert "active_mode=api" in shown.output
+    assert "base_url=https://somark.cn/api/v1" in shown.output
 
     switched = runner.invoke(_app(), ["use", "api"])
     assert switched.exit_code == 0, switched.output
-    assert 'active_mode = "auto"' in _read_config(isolated)
+    assert "Already using api" in switched.output
+    assert 'api_key = "sk-official"' in _read_config(isolated)
+
+
+def test_use_replaces_the_pair_so_the_file_keeps_one_base_url_and_one_api_key(isolated, monkeypatch):
+    _write_config(
+        isolated,
+        'api_key = "sk-official"\nbase_url = "https://somark.ai/api/v1"\n'
+        'active_mode = "auto"\nprivate_base_url = "https://old.example/api/v1"\n',
+    )
+    switched = runner.invoke(_app(), ["use", "oxr"])
+    assert switched.exit_code == 0, switched.output
+    text = _read_config(isolated)
+    # 先删后写：官网的地址和 Key 一起删掉，免费档按站点选 .ai
+    assert 'base_url = "https://free-oxr.somark.ai/api/v1"' in text
+    for gone in ("sk-official", "active_mode", "private_base_url"):
+        assert gone not in text
+
+    refused = runner.invoke(_app(), ["use", "api"])
+    assert refused.exit_code == 1
+    assert "somark login" in refused.output
+    monkeypatch.setenv("SOMARK_API_KEY", "sk-env")
+    back = runner.invoke(_app(), ["use", "api"])
+    assert back.exit_code == 0, back.output
+    assert "base_url" not in _read_config(isolated)
+    assert resolve_config()["api_key"] == "sk-env"
+
+
+def test_use_ignores_the_environment_address_it_froze(isolated, monkeypatch):
+    monkeypatch.setenv("SOMARK_BASE_URL", "https://private.example/api/v1")
+    result = runner.invoke(_app(), ["use", "oxr"])
+    assert result.exit_code == 0, result.output
+    assert "SOMARK_BASE_URL" in result.output
+    assert 'base_url = "https://free-oxr.somark.cn/api/v1"' in _read_config(isolated)
+    assert resolve_config()["base_url"] == "https://free-oxr.somark.cn/api/v1"
+    assert resolve_config()["active_mode"] == "oxr"
 
 
 # --- credential boundaries ------------------------------------------------------
@@ -359,59 +391,39 @@ def test_login_url_oxr_switches_without_a_key(isolated):
     assert cfg["api_key"] is None
 
 
-def test_replacing_private_url_with_blank_key_drops_the_old_key(isolated, monkeypatch):
-    _write_config(
-        isolated,
-        "\n".join(
-            [
-                'active_mode = "private"',
-                'private_base_url = "https://old.example/api/v1"',
-                'private_api_key = "sk-old"',
-            ]
-        )
-        + "\n",
-    )
+def test_replacing_private_url_with_blank_key_drops_the_old_key(isolated):
+    _write_config(isolated, 'base_url = "https://old.example/api/v1"\napi_key = "sk-old"\n')
     result = runner.invoke(
         _app(),
         ["login", "--url", "https://new-host.example/api/v1", "--api-key", ""],
     )
     assert result.exit_code == 0, result.output
-    monkeypatch.setenv("SOMARK_PRIVATE_API_KEY", "sk-old")
-    monkeypatch.setenv("SOMARK_API_KEY", "sk-official")
+    assert "sk-old" not in _read_config(isolated)
     cfg = resolve_config()
     assert cfg["active_mode"] == "private"
     assert cfg["base_url"] == "https://new-host.example/api/v1"
     assert cfg["api_key"] is None
 
 
-def test_private_mode_ignores_official_env_key(isolated, monkeypatch):
-    _write_config(
-        isolated,
-        "\n".join(
-            [
-                'active_mode = "private"',
-                'private_base_url = "https://private.example/api/v1"',
-                'private_api_key = "local-key"',
-            ]
-        )
-        + "\n",
-    )
+def test_environment_wins_over_the_config_file_field_by_field_as_in_0_1_0(isolated, monkeypatch):
+    _write_config(isolated, 'base_url = "https://private.example/api/v1"\napi_key = "local-key"\n')
     monkeypatch.setenv("SOMARK_API_KEY", "sk-official")
     monkeypatch.setenv("SOMARK_BASE_URL", "https://somark.cn/api/v1")
     cfg = resolve_config()
-    assert cfg["base_url"] == "https://private.example/api/v1"
-    assert cfg["api_key"] == "local-key"
+    assert cfg["base_url"] == "https://somark.cn/api/v1"
+    assert cfg["api_key"] == "sk-official"
 
 
 def test_env_base_url_without_key_does_not_upload_to_oxr(isolated):
     with patch.dict(os.environ, {"SOMARK_BASE_URL": "https://secret.internal/api/v1"}, clear=True):
         cfg = resolve_config()
-    assert cfg["request_blocked"]
-    assert cfg["base_url"] == ""
+    assert cfg["active_mode"] == "private"
+    assert cfg["base_url"] == "https://secret.internal/api/v1"
+    assert cfg["api_key"] is None
     assert OXR_DEFAULT_BASE_URL not in (cfg["base_url"] or "")
 
 
-def test_private_without_url_blocks_before_request(isolated, tmp_path):
+def test_fields_of_the_old_tier_config_are_ignored_and_nothing_is_sent(isolated, tmp_path):
     _write_config(isolated, 'active_mode = "private"\nprivate_api_key = "local-key"\n')
     seen = {}
 
@@ -422,7 +434,7 @@ def test_private_without_url_blocks_before_request(isolated, tmp_path):
     from somark import SoMark
 
     client = SoMark(http_client=httpx.Client(transport=httpx.MockTransport(handler)))
-    with pytest.raises(AuthenticationError, match="private_base_url"):
+    with pytest.raises(AuthenticationError, match="somark login"):
         client.parser.parse(str(_pdf(tmp_path)))
     client.close()
     assert seen == {}
@@ -432,9 +444,9 @@ def test_private_without_url_blocks_before_request(isolated, tmp_path):
 def test_use_rejects_unknown_and_unready_modes(isolated):
     unknown = runner.invoke(_app(), ["use", "prod"])
     assert unknown.exit_code == 1
-    assert "auto | oxr | private" in unknown.output
+    assert "api | oxr | private" in unknown.output
 
-    not_ready = runner.invoke(_app(), ["use", "auto"])
+    not_ready = runner.invoke(_app(), ["use", "api"])
     assert not_ready.exit_code == 1
     assert "somark login" in not_ready.output
 
@@ -443,15 +455,15 @@ def test_use_rejects_unknown_and_unready_modes(isolated):
     assert "login --url" in no_private.output
 
 
-def test_env_key_alone_makes_auto_ready_and_switchable(isolated, monkeypatch):
+def test_switching_tiers_ignores_the_old_env_key(isolated, monkeypatch):
     monkeypatch.setenv("SOMARK_API_KEY", "sk-official")
     assert runner.invoke(_app(), ["use", "oxr"]).exit_code == 0
 
-    switched = runner.invoke(_app(), ["use", "auto"])
-    assert switched.exit_code == 0, switched.output
+    switched = runner.invoke(_app(), ["use", "api"])
+    assert switched.exit_code == 1, switched.output
+    assert "somark login" in switched.output
     status = runner.invoke(_app(), ["auth", "status", "--output", "json"])
-    assert status.exit_code == 0, status.output
-    assert json.loads(status.stdout.strip())["logged_in"] is True
+    assert json.loads(status.stdout.strip())["logged_in"] is False
 
 
 def test_keyless_private_is_ready_and_sends_no_key(isolated, tmp_path):
@@ -500,7 +512,7 @@ def test_missing_file_is_reported_and_client_is_not_called(isolated, tmp_path):
 
 
 def test_oxr_rejects_format_size_and_page_boundaries(isolated, tmp_path, monkeypatch):
-    _write_config(isolated, 'active_mode = "oxr"\n')
+    _write_config(isolated, f'base_url = "{OXR_DEFAULT_BASE_URL}"\n')
     assert OXR_MAX_FILE_BYTES == 10 * 1024 * 1024
     assert OXR_MAX_PAGES == 20
 
@@ -605,7 +617,7 @@ def test_long_url_json_stays_one_machine_readable_line(isolated):
     long_url = "https://private.example/" + ("segment-" * 30) + "api/v1"
     _write_config(
         isolated,
-        f'active_mode = "private"\nprivate_base_url = "{long_url}"\nprivate_api_key = ""\n',
+        f'base_url = "{long_url}"\n',
     )
     result = runner.invoke(_app(), ["auth", "status", "--output", "json"])
     assert result.exit_code == 0, result.output

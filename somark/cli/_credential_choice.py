@@ -147,7 +147,7 @@ def status_lines(
     return [key_line()]
 
 
-def call_notice(choice: Choice, masked: str, key_project: str, english: bool) -> Optional[str]:
+def call_notice(choice: Choice, masked: str, english: bool) -> Optional[str]:
     if choice.kind == "none" or not masked or choice.session is None and choice.kind == "session":
         return None
     if choice.kind == "session" and choice.session is not None:
@@ -163,12 +163,12 @@ def call_notice(choice: Choice, masked: str, key_project: str, english: bool) ->
         project = choice.session.project_name
         if english:
             return (
-                f"Using API key ({masked}). Usage is attributed to the API key, project {key_project}.\n"
+                f"Using API key ({masked}). Usage is attributed to the API key's project.\n"
                 f"An older application authorization (project {project}) is present and was not used.\n"
-                "Run `somark login` to switch back."
+                "To switch back: Run somark login again."
             )
         return (
-            f"使用 API Key（{masked}）。用量记在 API Key，项目 {key_project}。\n"
+            f"使用 API Key（{masked}）。用量记在这个 API Key 的项目。\n"
             f"本机另有应用授权（项目 {project}），配置更早，本次未使用。\n"
             "要改回应用授权，请重新运行 somark login。"
         )

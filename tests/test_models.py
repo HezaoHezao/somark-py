@@ -135,10 +135,10 @@ def test_usage_from_api_reads_project_usage_and_null_project():
             "monthly_free_limit": 2000,
             "usage": {
                 "range": {"start_date": None, "end_date": "2026-12-10"},
-                "total_pages": 163,
+                "consumed_total_pages": 163,
                 "projects": [
-                    {"project_id": "prj_60", "project_name": "合同解析", "total_pages": 63},
-                    {"project_id": None, "project_name": None, "total_pages": 100},
+                    {"project_id": "prj_60", "project_name": "合同解析", "consumed_pages": 63},
+                    {"project_id": None, "project_name": None, "consumed_pages": 100},
                 ],
             },
         },
