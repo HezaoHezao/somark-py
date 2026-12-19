@@ -231,12 +231,46 @@ def _download_output_file(path: str, url: str) -> None:
         raise ValueError(f"failed to download ZIP output: {e}") from e
 
 
+def _optional_int(data: dict, key: str) -> Optional[int]:
+    if key not in data or data.get(key) is None:
+        return None
+    return int(data[key])
+
+
+def _usage_block(api_data: dict) -> Optional[dict]:
+    raw = api_data.get("usage")
+    if not isinstance(raw, dict):
+        return None
+    window = raw.get("range") if isinstance(raw.get("range"), dict) else {}
+    projects = []
+    for item in raw.get("projects") or []:
+        if not isinstance(item, dict):
+            continue
+        project_id = item.get("project_id")
+        projects.append({
+            "project_id": None if project_id is None else str(project_id),
+            "project_name": "" if item.get("project_name") is None else str(item.get("project_name")),
+            "total_pages": int(item.get("consumed_pages", item.get("total_pages")) or 0),
+        })
+    return {
+        "range": {
+            "start_date": window.get("start_date"),
+            "end_date": window.get("end_date"),
+        },
+        "total_pages": int(raw.get("consumed_total_pages", raw.get("total_pages")) or 0),
+        "projects": projects,
+    }
+
+
 @dataclass
 class Usage(SoMarkResponse):
     remaining_paid_pages: int = 0
     remaining_free_pages_today: int = 0
     remaining_free_pages_this_month: int = 0
-    dashboard_url: str = "https://somark.tech/workbench"
+    daily_free_limit: Optional[int] = None
+    monthly_free_limit: Optional[int] = None
+    dashboard_url: str = "https://somark.cn/workbench"
+    usage: Optional[dict] = None
 
     @classmethod
     def from_api(cls, data: dict) -> "Usage":
@@ -250,7 +284,10 @@ class Usage(SoMarkResponse):
             remaining_paid_pages=api_data.get("remaining_paid_pages", 0),
             remaining_free_pages_today=api_data.get("remaining_free_pages_today", 0),
             remaining_free_pages_this_month=api_data.get("remaining_free_pages_this_month", 0),
-            dashboard_url=api_data.get("dashboard_url", "https://somark.tech/workbench"),
+            daily_free_limit=_optional_int(api_data, "daily_free_limit"),
+            monthly_free_limit=_optional_int(api_data, "monthly_free_limit"),
+            dashboard_url=api_data.get("dashboard_url", "https://somark.cn/workbench"),
+            usage=_usage_block(api_data),
         )
 
     def __repr__(self) -> str:

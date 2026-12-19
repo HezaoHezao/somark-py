@@ -13,7 +13,9 @@ from somark._config import get_active_profile, is_official_api_host
 from somark.cli._device import build_request_body
 from somark.cli._locale import tr
 
-CLIENT_ID_CLI = "somark-cli"
+# 后端 integration_clients 里登记的 id。2026-12-14 之前的版本用 somark-cli，
+# 它们保存的会话在配置 session_client_id 里仍记着旧 id。
+CLIENT_ID_CLI = "somark-cli-py"
 CLIENT_ID_WORKBUDDY = "somark-workbuddy-cli"
 ORIGIN_CN = "https://somark.cn"
 ORIGIN_AI = "https://somark.ai"
@@ -22,6 +24,14 @@ _LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 
 class BrowserAuthError(Exception):
     pass
+
+
+class RequestRejected(BrowserAuthError):
+    """发起授权请求时后端返回了非 200。"""
+
+    def __init__(self, message: str, status_code: int):
+        super().__init__(message)
+        self.status_code = status_code
 
 
 def _abnormal(detail: str = "") -> str:
@@ -84,6 +94,19 @@ def _is_loopback_url(url: str) -> bool:
     return parsed.scheme in {"http", "https"} and (parsed.hostname or "").lower() in _LOOPBACK_HOSTS
 
 
+def _same_origin(left: str, right: str) -> bool:
+    """协议、主机、端口都相同。路径可以不同。"""
+    a, b = urlparse(left), urlparse(right)
+    try:
+        return bool(a.scheme and a.hostname) and (a.scheme, a.hostname.lower(), a.port) == (
+            b.scheme,
+            (b.hostname or "").lower(),
+            b.port,
+        )
+    except ValueError:
+        return False
+
+
 def _require_verification_uri(uri: str, origin: str) -> None:
     """授权页必须回到本次授权域。https 以外只接受回环联调。"""
     target = urlparse(uri)
@@ -138,8 +161,17 @@ def run_browser_login(
     sender = post or _http_post
     pause = sleep or time.sleep
     request_body = build_request_body(client_id, device_label, device_id)
+    requests_url = f"{root}/api/v2/integration_auth/requests"
     try:
-        created_payload = sender("POST", f"{root}/api/v2/integration_auth/requests", request_body)
+        try:
+            created_payload = sender("POST", requests_url, request_body)
+        except RequestRejected as exc:
+            # 还没升级的后端只认 client_id、authorization_mode、device_label，多一个字段就返回 400。
+            # 去掉 device_id 再发一次：照样能登录，只是同一台设备重新登录时不会覆盖原有授权。
+            if exc.status_code != 400 or "device_id" not in request_body:
+                raise
+            request_body = build_request_body(client_id, device_label, None)
+            created_payload = sender("POST", requests_url, request_body)
     except httpx.HTTPError as exc:
         raise BrowserAuthError(_abnormal()) from exc
     created = _data(created_payload)
@@ -198,7 +230,12 @@ def run_browser_login(
             )
         if _is_approved(data, lenient=_is_loopback_url(root)) and data.get("access_token") and data.get("refresh_token") and data.get("base_url"):
             base_url = str(data["base_url"]).rstrip("/")
-            if not (is_official_api_host(base_url) or _is_loopback_url(root) and _is_loopback_url(base_url)):
+            # 授权域是官网，或 SOMARK_AUTH_ORIGIN 指定的测试环境（如 https://sit.somark.ai）：API 地址只能在官网或同一个源上
+            if not (
+                is_official_api_host(base_url)
+                or _same_origin(base_url, root)
+                or _is_loopback_url(root) and _is_loopback_url(base_url)
+            ):
                 raise BrowserAuthError(_abnormal())
             project = _project_of(data)
             try:
@@ -251,7 +288,7 @@ def _http_post(method: str, url: str, body: dict):
             except httpx.HTTPError as exc:
                 raise BrowserAuthError(_abnormal(f"{type(exc).__name__}, {url}")) from exc
             if response.status_code != 200:
-                raise BrowserAuthError(_abnormal(f"HTTP {response.status_code}, {url}"))
+                raise RequestRejected(_abnormal(f"HTTP {response.status_code}, {url}"), response.status_code)
             try:
                 return response.json()
             except ValueError as exc:

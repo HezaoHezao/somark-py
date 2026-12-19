@@ -14,16 +14,14 @@ def test_label_is_trimmed_stripped_and_capped():
 
 
 def test_empty_label_is_omitted_from_body():
-    body = build_request_body("somark-cli", None, "a" * 32)
+    body = build_request_body("somark-cli", None, None)
     assert body == {"client_id": "somark-cli", "authorization_mode": "project"}
 
 
-def test_device_id_is_not_sent_until_the_backend_accepts_it():
+def test_device_id_is_sent_so_the_backend_can_overwrite_the_same_device():
     body = build_request_body("somark-cli", "Mac", "a" * 32)
-    assert "device_id" not in body
-    assert body["device_label"] == "Mac"
-    sent = build_request_body("somark-cli", "Mac", "a" * 32, send_device_id=True)
-    assert sent["device_id"] == "a" * 32
+    assert body == {"client_id": "somark-cli", "authorization_mode": "project", "device_label": "Mac", "device_id": "a" * 32}
+    assert "device_id" not in build_request_body("somark-cli", "Mac", "a" * 32, send_device_id=False)
 
 
 def test_device_id_is_generated_once_and_reused():

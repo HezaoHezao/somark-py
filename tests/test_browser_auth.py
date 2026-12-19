@@ -371,6 +371,43 @@ def _loopback_created():
     return created
 
 
+def test_a_test_deployment_may_return_its_own_api_address():
+    def created_on(host):
+        created = _created()
+        created["data"]["verification_uri"] = f"https://{host}/authorize?request_id=req-1"
+        return created
+
+    def post(method, url, body):
+        return created_on("sit.somark.ai") if method == "POST" else _approved_with("https://sit.somark.ai/api/v1")
+
+    draft = run_browser_login(
+        origin="https://sit.somark.ai",
+        client_id="somark-cli-py",
+        open_browser=False,
+        post=post,
+        sleep=lambda _seconds: None,
+    )
+    assert draft.base_url == "https://sit.somark.ai/api/v1"
+
+    # 其他主机，或同一主机换了协议，都不行
+    for other in ("https://evil.example/api/v1", "http://sit.somark.ai/api/v1"):
+        def elsewhere(method, url, body, other=other):
+            return created_on("sit.somark.ai") if method == "POST" else _approved_with(other)
+
+        try:
+            run_browser_login(
+                origin="https://sit.somark.ai",
+                client_id="somark-cli-py",
+                open_browser=False,
+                post=elsewhere,
+                sleep=lambda _seconds: None,
+            )
+        except BrowserAuthError as exc:
+            assert "授权服务返回异常" in str(exc)
+        else:
+            raise AssertionError(f"expected BrowserAuthError for {other}")
+
+
 def test_loopback_base_url_is_accepted_only_with_loopback_origin():
     def post(method, url, body):
         return _loopback_created() if method == "POST" else _approved_with("http://127.0.0.1:4869/api/v1")
@@ -532,12 +569,15 @@ def test_official_origin_accepts_status_approved_with_nested_project():
     assert draft.base_url == "https://somark.cn/api/v1"
 
 
-def test_device_id_is_never_part_of_the_request_body():
-    seen = {}
+DEVICE_ID = "0123456789abcdef0123456789abcdef"
+
+
+def test_device_id_is_sent_with_the_request():
+    seen = []
 
     def post(method, url, body):
         if method == "POST":
-            seen["body"] = body
+            seen.append(body)
             return _created()
         return _approved_with("https://somark.cn/api/v1")
 
@@ -546,8 +586,57 @@ def test_device_id_is_never_part_of_the_request_body():
         client_id="somark-cli",
         open_browser=False,
         device_label="LAPTOP",
-        device_id="0123456789abcdef0123456789abcdef",
+        device_id=DEVICE_ID,
         post=post,
         sleep=lambda _seconds: None,
     )
-    assert seen["body"] == {"client_id": "somark-cli", "authorization_mode": "project", "device_label": "LAPTOP"}
+    assert seen == [
+        {"client_id": "somark-cli", "authorization_mode": "project", "device_label": "LAPTOP", "device_id": DEVICE_ID}
+    ]
+
+
+def test_a_backend_without_device_id_gets_the_request_again_without_it():
+    from somark.cli._browser_auth import RequestRejected
+
+    seen = []
+
+    def post(method, url, body):
+        if method == "POST":
+            seen.append(dict(body))
+            if "device_id" in body:
+                raise RequestRejected("HTTP 400", 400)
+            return _created()
+        return _approved_with("https://somark.cn/api/v1")
+
+    draft = run_browser_login(
+        origin="https://somark.cn",
+        client_id="somark-cli",
+        open_browser=False,
+        device_label="LAPTOP",
+        device_id=DEVICE_ID,
+        post=post,
+        sleep=lambda _seconds: None,
+    )
+    assert draft.session_id == 41
+    assert [("device_id" in body) for body in seen] == [True, False]
+
+
+def test_other_request_failures_are_not_retried():
+    from somark.cli._browser_auth import RequestRejected
+
+    seen = []
+
+    def post(method, url, body):
+        seen.append(body)
+        raise RequestRejected("HTTP 403", 403)
+
+    with pytest.raises(BrowserAuthError):
+        run_browser_login(
+            origin="https://somark.cn",
+            client_id="somark-cli",
+            open_browser=False,
+            device_id=DEVICE_ID,
+            post=post,
+            sleep=lambda _seconds: None,
+        )
+    assert len(seen) == 1

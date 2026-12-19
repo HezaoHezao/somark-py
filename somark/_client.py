@@ -13,7 +13,6 @@ from somark.resources.preview import SoMarkDownPreview
 
 def _annotate_http(http, cfg: dict) -> None:
     http.request_blocked = cfg.get("request_blocked")
-    http.private_base_url = cfg.get("private_base_url")
     http.active_mode = cfg.get("active_mode")
 
 

@@ -91,6 +91,6 @@ def usage_response_data():
             "remaining_paid_pages": 104410,
             "remaining_free_pages_today": 295,
             "remaining_free_pages_this_month": 578,
-            "dashboard_url": "https://somark.tech/workbench",
+            "dashboard_url": "https://somark.cn/workbench",
         },
     }

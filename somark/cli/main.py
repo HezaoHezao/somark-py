@@ -19,13 +19,17 @@ from somark.cli.cmd_login import login
 from somark.cli.cmd_parse import app as parse_app
 from somark.cli.cmd_pdf import app as pdf_app
 from somark.cli.cmd_preview import preview
-from somark.cli.cmd_usage import usage
+from somark.cli.cmd_usage import app as usage_app
 from somark.cli.cmd_use import use
 
 app = typer.Typer(
     name="somark",
     help="SoMark SDK + CLI — Document parsing, PDF processing, and SoMarkDown preview. [PY]",
-    epilog=examples("somark parse document.pdf --formats md,json --out output.md", "somark usage --format table"),
+    epilog=examples(
+        "somark parse document.pdf --formats md,json --out output.md",
+        "somark usage --format table",
+        "somark usage --project-id prj_60 --start-date 2026-11-11 --end-date 2026-12-10",
+    ),
     context_settings=HELP_CONTEXT_SETTINGS,
     add_completion=False,
     invoke_without_command=True,
@@ -67,7 +71,7 @@ def main(
 
 
 app.add_typer(parse_app, name="parse")
-app.command("usage", context_settings=HELP_CONTEXT_SETTINGS, epilog=examples("somark usage --format table"))(usage)
+app.add_typer(usage_app, name="usage")
 app.add_typer(pdf_app, name="pdf")
 app.command("preview", context_settings=HELP_CONTEXT_SETTINGS, epilog=examples("somark preview output.md --port 7878"))(preview)
 app.add_typer(doctor_app, name="doctor")
@@ -87,7 +91,7 @@ app.command(
 app.command(
     "use",
     context_settings=HELP_CONTEXT_SETTINGS,
-    epilog=examples("somark use auto", "somark use oxr", "somark use private", "somark use"),
+    epilog=examples("somark use api", "somark use oxr", "somark use private", "somark use"),
 )(use)
 app.add_typer(auth_app, name="auth")
 # WorkBuddy cli.json unAuth + Skill 使用顶层 logout；auth logout 仍可用

@@ -43,6 +43,7 @@ def _pdf(tmp_path):
 
 def _save_session(**overrides):
     values = dict(
+        client_id="somark-cli-py",
         access_token="access-1",
         refresh_token="refresh-1",
         access_expires_at=time.time() + 3600,
@@ -51,7 +52,7 @@ def _save_session(**overrides):
     values.update(overrides)
     session = _session(**values)
     SessionStore().save(session)
-    save_config(session_site=session.site, session_client_id=session.client_id, active_mode="auto")
+    save_config(session_site=session.site, session_client_id=session.client_id)
     return session
 
 
@@ -112,7 +113,7 @@ def test_parse_refreshes_on_invalid_token_and_resends_with_the_same_key(monkeypa
     assert [item[0] for item in seen] == ["Bearer access-1", "Bearer access-2"]
     assert seen[0][1] == seen[1][1]
     assert refreshed == [("https://somark.cn/api/v2/integration_auth/refresh", "refresh-1")]
-    assert SessionStore().load("cn", "somark-cli").refresh_token == "refresh-2"
+    assert SessionStore().load("cn", "somark-cli-py").refresh_token == "refresh-2"
 
 
 def test_parse_tells_the_user_to_login_again_when_refresh_is_rejected(monkeypatch, tmp_path):
@@ -128,11 +129,192 @@ def test_parse_tells_the_user_to_login_again_when_refresh_is_rejected(monkeypatc
     assert "somark login" in result.output
 
 
-def test_usage_with_session_points_to_the_workbench():
+USAGE_OK = {
+    "code": 0,
+    "data": {
+        "remaining_paid_pages": 1234,
+        "remaining_free_pages_today": 50,
+        "remaining_free_pages_this_month": 800,
+        "daily_free_limit": 100,
+        "monthly_free_limit": 1000,
+        "dashboard_url": "https://somark.cn/workbench",
+    },
+}
+
+
+def test_usage_with_session_sends_only_bearer_and_says_it_is_account_wide(monkeypatch):
     _save_session()
+    monkeypatch.setenv("SOMARK_API_KEY", "sk-older-key-0000")  # 本机另有 Key，但配置更早
+    seen = []
+
+    def handler(request: httpx.Request):
+        seen.append((str(request.url), request.headers.get("authorization"), request.content))
+        return httpx.Response(200, json=USAGE_OK)
+
+    _serve(monkeypatch, handler)
+    result = runner.invoke(_app(), ["usage", "--format", "text"])
+    assert result.exit_code == 0, result.output
+    assert len(seen) == 1
+    url, auth, body = seen[0]
+    assert url == "https://somark.cn/api/v1/usage"
+    assert auth == "Bearer access-1"
+    # 后端两种凭证同时出现会回 400 multiple_credentials，所以表单里不能再带 Key
+    assert b"api_key" not in body and b"sk-older-key-0000" not in body
+    assert "1,234" in result.stdout
+    assert "整个账户的余额" in result.stdout
+
+
+def test_usage_with_filters_lists_projects_and_keeps_the_balance_account_wide(monkeypatch):
+    _save_session()
+    monkeypatch.setenv("SOMARK_API_KEY", "sk-older-key-0000")
+    seen = []
+
+    def handler(request: httpx.Request):
+        seen.append((str(request.url), request.headers.get("authorization"), request.content))
+        return httpx.Response(200, json={
+            "code": 0,
+            "data": {
+                **USAGE_OK["data"],
+                "usage": {
+                    "range": {"start_date": None, "end_date": "2026-12-10"},
+                    "consumed_total_pages": 163,
+                    "projects": [
+                        {"project_id": "prj_60", "project_name": "合同解析", "consumed_pages": 63},
+                        {"project_id": None, "project_name": None, "consumed_pages": 100},
+                    ],
+                },
+            },
+        })
+
+    _serve(monkeypatch, handler)
+    result = runner.invoke(_app(), [
+        "usage",
+        "--project-id", "prj_60",
+        "--start-date", "2026-11-11",
+        "--end-date", "2026-12-10",
+        "--format", "text",
+    ])
+    assert result.exit_code == 0, result.output
+    url, auth, body = seen[0]
+    assert url == "https://somark.cn/api/v1/usage"
+    assert auth == "Bearer access-1"
+    assert b"api_key" not in body
+    assert b"project_id=prj_60" in body
+    assert b"start_date=2026-11-11" in body
+    assert "1,234" in result.stdout
+    assert "整个账户的余额" in result.stdout
+    assert "全部历史" in result.stdout
+    assert "合同解析" in result.stdout
+    assert "已删除或未归属" in result.stdout
+    assert "不影响上面的剩余页数" in result.stdout
+
+
+def test_usage_rejects_a_backwards_range_before_sending(monkeypatch):
+    seen = []
+    _serve(monkeypatch, lambda request: seen.append(request) or httpx.Response(200, json={"code": 0, "data": {}}))
+    result = runner.invoke(_app(), ["usage", "--start-date", "2026-12-10", "--end-date", "2026-11-11"])
+    assert result.exit_code == 3
+    assert seen == []
+    assert "开始日期不能晚于结束日期" in result.output
+
+
+def test_usage_table_also_says_it_is_account_wide(monkeypatch):
+    _save_session()
+    _serve(monkeypatch, lambda request: httpx.Response(200, json=USAGE_OK))
+    result = runner.invoke(_app(), ["usage"])
+    assert result.exit_code == 0, result.output
+    assert "整个账户的余额" in result.stdout
+
+
+def test_usage_json_stays_machine_readable(monkeypatch):
+    _save_session()
+    _serve(monkeypatch, lambda request: httpx.Response(200, json=USAGE_OK))
+    result = runner.invoke(_app(), ["usage", "--format", "json"])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)["remaining_paid_pages"] == 1234
+
+
+def test_usage_option_key_wins_over_a_newer_session(monkeypatch):
+    _save_session()  # 会话的配置时间比 Key 晚，但命令行显式给了 Key
+    seen = []
+
+    def handler(request: httpx.Request):
+        seen.append((request.headers.get("authorization"), request.content))
+        return httpx.Response(200, json=USAGE_OK)
+
+    _serve(monkeypatch, handler)
+    result = runner.invoke(_app(), ["--api-key", "sk-option-key-0000", "usage"])
+    assert result.exit_code == 0, result.output
+    assert len(seen) == 1
+    auth, body = seen[0]
+    assert auth is None
+    assert b"api_key=sk-option-key-0000" in body
+
+
+def test_usage_refreshes_on_invalid_token_once_and_resends(monkeypatch):
+    _save_session()
+    seen = []
+
+    def handler(request: httpx.Request):
+        seen.append(request.headers.get("authorization"))
+        if len(seen) == 1:
+            return httpx.Response(401, json=INVALID_TOKEN)
+        return httpx.Response(200, json=USAGE_OK)
+
+    refreshed = []
+
+    def fake_post(url, body):
+        refreshed.append((url, body["refresh_token"]))
+        return 200, {"code": 0, "data": {"access_token": "access-2", "refresh_token": "refresh-2", "expires_in": 900}}
+
+    _serve(monkeypatch, handler)
+    monkeypatch.setattr("somark.cli._session_http._default_post", fake_post)
+    result = runner.invoke(_app(), ["usage", "--format", "text"])
+    assert result.exit_code == 0, result.output
+    assert seen == ["Bearer access-1", "Bearer access-2"]
+    assert refreshed == [("https://somark.cn/api/v2/integration_auth/refresh", "refresh-1")]
+    assert SessionStore().load("cn", "somark-cli-py").refresh_token == "refresh-2"
+    assert "1,234" in result.stdout
+
+
+def test_usage_without_any_credential_still_fails_before_sending(monkeypatch):
+    seen = []
+
+    def handler(request: httpx.Request):
+        seen.append(request)
+        return httpx.Response(200, json=USAGE_OK)
+
+    _serve(monkeypatch, handler)
+    result = runner.invoke(_app(), ["usage"])
+    assert result.exit_code == 2
+    assert seen == []
+    assert "API" in result.output
+
+
+def test_usage_reports_a_broken_credential_store_without_a_traceback(monkeypatch):
+    from somark.cli._session import SessionStoreError
+
+    _save_session(access_expires_at=time.time() + 5)  # 发请求前要先续期，续期后写回凭据库
+    seen = []
+
+    def handler(request: httpx.Request):
+        seen.append(request)
+        return httpx.Response(200, json=USAGE_OK)
+
+    def broken_save(self, session):
+        raise SessionStoreError("系统凭据库不可用")
+
+    _serve(monkeypatch, handler)
+    monkeypatch.setattr(
+        "somark.cli._session_http._default_post",
+        lambda url, body: (200, {"code": 0, "data": {"access_token": "access-2", "refresh_token": "refresh-2", "expires_in": 900}}),
+    )
+    monkeypatch.setattr(SessionStore, "save", broken_save)
     result = runner.invoke(_app(), ["usage"])
     assert result.exit_code == 1
-    assert "工作台" in result.output
+    assert isinstance(result.exception, SystemExit)
+    assert "系统凭据库不可用" in result.output
+    assert seen == []
 
 
 def test_logout_revokes_the_session_then_clears_local_state():
@@ -149,10 +331,10 @@ def test_logout_revokes_the_session_then_clears_local_state():
     assert sent == [
         (
             "https://somark.cn/api/v2/integration_auth/revoke",
-            {"client_id": "somark-cli", "refresh_token": "refresh-1"},
+            {"client_id": "somark-cli-py", "refresh_token": "refresh-1"},
         )
     ]
-    assert SessionStore().load("cn", "somark-cli") is None
+    assert SessionStore().load("cn", "somark-cli-py") is None
     assert "session_site" not in cfgmod.CONFIG_FILE.read_text(encoding="utf-8")
     assert "撤销未确认" not in result.output
 
@@ -163,11 +345,11 @@ def test_logout_still_clears_local_state_when_revoke_is_not_confirmed():
         result = runner.invoke(_app(), ["logout"])
     assert result.exit_code == 0, result.output
     assert "服务端撤销未确认" in result.output
-    assert SessionStore().load("cn", "somark-cli") is None
+    assert SessionStore().load("cn", "somark-cli-py") is None
 
 
 def test_login_replaces_and_revokes_the_previous_session():
-    _save_session(refresh_token="old-refresh")
+    _save_session(refresh_token="old-refresh", session_id=40)
     revoked = []
 
     def fake_revoke(url, body):
@@ -180,18 +362,18 @@ def test_login_replaces_and_revokes_the_previous_session():
         result = runner.invoke(_app(), ["login", "--region", "cn", "--no-open"])
     assert result.exit_code == 0, result.output
     assert revoked == ["old-refresh"]
-    assert SessionStore().load("cn", "somark-cli").refresh_token == "refresh-1"
+    assert SessionStore().load("cn", "somark-cli-py").refresh_token == "refresh-1"
 
 
 def test_login_tells_the_user_when_the_old_session_could_not_be_revoked():
-    _save_session(refresh_token="old-refresh")
+    _save_session(refresh_token="old-refresh", session_id=40)
     with patch("somark.cli.cmd_login.run_browser_login", return_value=_draft()), patch(
         "somark.cli.cmd_login._revoke_post", lambda url, body: (0, {})
     ):
         result = runner.invoke(_app(), ["login", "--region", "cn", "--no-open"])
     assert result.exit_code == 0, result.output
     assert "上一条应用授权未能在服务端撤销" in result.output
-    assert SessionStore().load("cn", "somark-cli").refresh_token == "refresh-1"
+    assert SessionStore().load("cn", "somark-cli-py").refresh_token == "refresh-1"
 
 
 def test_login_does_not_switch_when_saving_to_the_credential_store_fails():
@@ -210,11 +392,71 @@ def test_login_does_not_switch_when_saving_to_the_credential_store_fails():
         result = runner.invoke(_app(), ["login", "--region", "cn", "--no-open"])
     assert result.exit_code == 1
     assert "无法保存到系统凭据库" in result.output
-    assert SessionStore().load("cn", "somark-cli").refresh_token == "old-refresh"
+    assert SessionStore().load("cn", "somark-cli-py").refresh_token == "old-refresh"
     assert cfgmod.CONFIG_FILE.read_text(encoding="utf-8") == before
 
 
-def test_login_saves_a_local_device_id_but_does_not_send_it():
+def test_login_on_the_same_device_does_not_revoke_the_overwritten_session():
+    # 后端认出同一台设备，原地覆盖：session_id 不变，旧令牌已经作废，不用再撤销
+    _save_session(refresh_token="old-refresh", session_id=41)
+    with patch("somark.cli.cmd_login.run_browser_login", return_value=_draft()), patch(
+        "somark.cli.cmd_login._revoke_post", lambda url, body: pytest.fail("must not revoke the same session")
+    ):
+        result = runner.invoke(_app(), ["login", "--region", "cn", "--no-open"])
+    assert result.exit_code == 0, result.output
+    assert "未能在服务端撤销" not in result.output
+    assert SessionStore().load("cn", "somark-cli-py").refresh_token == "refresh-1"
+
+
+def test_login_after_an_upgrade_replaces_the_session_saved_under_the_old_client_id():
+    # 2026-12-14 之前的版本用 somark-cli 保存会话
+    _save_session(client_id="somark-cli", refresh_token="old-refresh", session_id=40)
+    revoked = []
+
+    def fake_revoke(url, body):
+        revoked.append((body["client_id"], body["refresh_token"]))
+        return 200, {"code": 0, "data": {}}
+
+    with patch("somark.cli.cmd_login.run_browser_login", return_value=_draft()) as started, patch(
+        "somark.cli.cmd_login._revoke_post", fake_revoke
+    ):
+        result = runner.invoke(_app(), ["login", "--region", "cn", "--no-open"])
+    assert result.exit_code == 0, result.output
+    assert started.call_args.kwargs["client_id"] == "somark-cli-py"
+    assert revoked == [("somark-cli", "old-refresh")]
+    assert SessionStore().load("cn", "somark-cli") is None
+    assert SessionStore().load("cn", "somark-cli-py").refresh_token == "refresh-1"
+    assert 'session_client_id = "somark-cli-py"' in cfgmod.CONFIG_FILE.read_text(encoding="utf-8")
+
+
+def test_importing_an_api_key_revokes_the_session_first():
+    _save_session()
+    sent = []
+
+    def fake_revoke(url, body):
+        sent.append(body["refresh_token"])
+        return 200, {"code": 0, "data": {"status": "revoked"}}
+
+    with patch("somark.cli.cmd_auth._revoke_post", fake_revoke):
+        result = runner.invoke(_app(), ["login", "--region", "cn", "--api-key", "sk-new"])
+    assert result.exit_code == 0, result.output
+    assert sent == ["refresh-1"]
+    assert "已撤销本机的应用授权" in result.output
+    assert SessionStore().load("cn", "somark-cli-py") is None
+    saved = cfgmod.CONFIG_FILE.read_text(encoding="utf-8")
+    assert 'api_key = "sk-new"' in saved
+    assert "session_site" not in saved
+
+
+def test_an_invalid_api_key_leaves_the_session_alone():
+    _save_session()
+    with patch("somark.cli.cmd_auth._revoke_post", lambda url, body: pytest.fail("must not revoke")):
+        result = runner.invoke(_app(), ["login", "--region", "cn", "--api-key", "not-a-key"])
+    assert result.exit_code == 1
+    assert SessionStore().load("cn", "somark-cli-py") is not None
+
+
+def test_login_saves_a_local_device_id_and_passes_it_on():
     with patch("somark.cli.cmd_login.run_browser_login", return_value=_draft()) as started:
         result = runner.invoke(_app(), ["login", "--region", "cn", "--no-open"])
     assert result.exit_code == 0, result.output
@@ -275,6 +517,17 @@ def test_status_with_only_a_session_prints_only_that_one(monkeypatch):
     assert "应用授权：项目 默认项目（prj_123）" in result.output
 
 
+def test_switching_to_oxr_and_back_requires_a_new_login(monkeypatch):
+    monkeypatch.delenv("SOMARK_API_KEY", raising=False)
+    _save_session()
+    assert runner.invoke(_app(), ["use", "oxr"]).exit_code == 0
+
+    switched = runner.invoke(_app(), ["use", "api"])
+    assert switched.exit_code == 1, switched.output
+    assert "somark login" in switched.output
+    assert "active_mode=api" in runner.invoke(_app(), ["use"]).output
+
+
 def test_status_is_english_in_a_foreign_locale(monkeypatch):
     monkeypatch.setenv("SOMARK_LANG", "en")
     _save_session()
@@ -330,7 +583,7 @@ def test_logout_reports_a_local_delete_failure_without_crashing(monkeypatch):
             raise KeyringLocked("locked")
 
     backend = NoDelete()
-    SessionStore(backend).save(_session(access_token="access-1", refresh_token="refresh-1"))
+    SessionStore(backend).save(_session(client_id="somark-cli-py", access_token="access-1", refresh_token="refresh-1"))
     monkeypatch.setattr("somark.cli._session._open_keyring", lambda: backend)
     with patch("somark.cli.cmd_auth._revoke_post", return_value=(200, {"code": 0, "data": {"status": "revoked"}})):
         result = runner.invoke(_app(), ["auth", "logout"])
@@ -356,7 +609,7 @@ def test_base_url_to_another_host_never_receives_the_bearer_token(monkeypatch, t
 
 
 def test_base_url_to_another_host_follows_the_same_key_rules_as_without_a_session(monkeypatch, tmp_path):
-    """会话被跳过后，凭证规则与没有会话时一致：显式 --base-url 到非官网主机不隐式带官网 Key。"""
+    """会话被跳过后，凭证规则与没有会话时一致：没配地址的 Key 和 0.1.0 一样跟着 --base-url 走。"""
     _save_session()
     monkeypatch.setenv("SOMARK_API_KEY", "sk-older-key-0000")
     seen = []
@@ -371,7 +624,24 @@ def test_base_url_to_another_host_follows_the_same_key_rules_as_without_a_sessio
     host, auth, body = seen[0]
     assert host == "other.example"
     assert auth is None
-    assert b"sk-older-key-0000" not in body
+    assert b"sk-older-key-0000" in body
+
+
+def test_a_key_configured_with_the_official_address_does_not_follow_base_url_elsewhere(monkeypatch, tmp_path):
+    save_config(base_url="https://somark.cn/api/v1", api_key="sk-official-key-0000")
+    seen = []
+
+    def handler(request: httpx.Request):
+        seen.append((request.url.host, request.headers.get("authorization"), request.content))
+        return httpx.Response(200, json=PARSE_OK)
+
+    _serve(monkeypatch, handler)
+    result = runner.invoke(_app(), ["--base-url", "https://other.example/api/v1", "parse", str(_pdf(tmp_path))])
+    assert result.exit_code == 0, result.output
+    host, auth, body = seen[0]
+    assert host == "other.example"
+    assert auth is None
+    assert b"sk-official-key-0000" not in body
 
 
 def test_base_url_on_the_same_origin_keeps_using_the_session(monkeypatch, tmp_path):
