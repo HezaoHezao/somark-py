@@ -1,4 +1,4 @@
-"""官网档浏览器授权。device_code 只留在本次进程里，不写入配置。"""
+"""SoMark API 的浏览器授权。device_code 只留在本次进程里，不写入配置。"""
 from __future__ import annotations
 
 import os
@@ -18,7 +18,7 @@ from somark.cli._locale import tr
 CLIENT_ID_CLI = "somark-cli-py"
 CLIENT_ID_WORKBUDDY = "somark-workbuddy-cli"
 ORIGIN_CN = "https://somark.cn"
-ORIGIN_AI = "https://somark.ai"
+ORIGIN_GLOBAL = "https://somark.ai"
 _LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 
 
@@ -64,7 +64,7 @@ def _reason(payload: object) -> str:
 def _poll_stop_message(status: int, payload: object) -> Optional[str]:
     reason = _reason(payload)
     if status == 403 or reason == "access_denied":
-        return tr("授权被取消，请重新运行 somark login", "Authorization was cancelled. Run somark login again.")
+        return tr("授权已取消，请重新运行 somark login", "Authorization was cancelled. Run somark login again.")
     if status == 410 or reason == "expired_token":
         return tr("授权已过期，请重新运行 somark login", "Authorization expired. Run somark login again.")
     if status == 409:
@@ -131,7 +131,7 @@ def client_id_for_current_profile() -> str:
 def origin_for_official_url(url: str) -> str:
     host = (urlparse(url).hostname or "").lower()
     if host in {"somark.ai", "www.somark.ai"}:
-        return ORIGIN_AI
+        return ORIGIN_GLOBAL
     return ORIGIN_CN
 
 
@@ -230,7 +230,7 @@ def run_browser_login(
             )
         if _is_approved(data, lenient=_is_loopback_url(root)) and data.get("access_token") and data.get("refresh_token") and data.get("base_url"):
             base_url = str(data["base_url"]).rstrip("/")
-            # 授权域是官网，或 SOMARK_AUTH_ORIGIN 指定的测试环境（如 https://sit.somark.ai）：API 地址只能在官网或同一个源上
+            # 授权域是官方站点，或 SOMARK_AUTH_ORIGIN 指定的测试环境（如 https://sit.somark.ai）：API 地址只能在官方站点或同一个源上
             if not (
                 is_official_api_host(base_url)
                 or _same_origin(base_url, root)
@@ -259,7 +259,7 @@ def run_browser_login(
 
 
 def _is_approved(data: dict, *, lenient: bool) -> bool:
-    """交接文档约定 status=approved。官网必须带；只有本机回环联调时，才容忍后端省略 status。"""
+    """交接文档约定 status=approved。官方站点必须带；只有本机回环联调时，才容忍后端省略 status。"""
     if "status" in data:
         return data.get("status") == "approved"
     return lenient and bool(data.get("access_token"))

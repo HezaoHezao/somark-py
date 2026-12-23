@@ -1,4 +1,4 @@
-"""按本机语言环境决定默认站点和终端提示语言。中文环境走国内站，其他走国外站。"""
+"""按本机语言环境决定默认站点和终端提示语言。中文环境使用国内站，其他使用海外站。"""
 from __future__ import annotations
 
 import locale
@@ -76,23 +76,23 @@ def tr(zh: str, en: str) -> str:
 
 
 def default_region() -> str:
-    return "ai" if is_english() else "cn"
+    return "global" if is_english() else "cn"
 
 
-SITE_URLS = {"cn": "https://somark.cn", "ai": "https://somark.ai"}
+SITE_URLS = {"cn": "https://somark.cn", "global": "https://somark.ai"}
 
 
 def region_hint(region: str) -> str:
     """自动选站之后的说明，里面带切换到另一个站的命令。"""
-    other = "ai" if region == "cn" else "cn"
+    other = "global" if region == "cn" else "cn"
     if is_english():
-        names = {"cn": "China site", "ai": "global site"}
+        names = {"cn": "China site", "global": "global site"}
         return (
             f"Using the {names[region]} ({SITE_URLS[region]}), chosen from this machine's language.\n"
             f"To use the {names[other]} ({SITE_URLS[other]}) instead, run: somark login --region {other}"
         )
-    names = {"cn": "国内站", "ai": "国外站"}
+    names = {"cn": "国内站", "global": "海外站"}
     return (
-        f"已按本机语言环境选择{names[region]}（{SITE_URLS[region]}）。\n"
-        f"要改用{names[other]}（{SITE_URLS[other]}），请运行：somark login --region {other}"
+        f"已根据系统语言选择{names[region]}（{SITE_URLS[region]}）。\n"
+        f"如需使用{names[other]}（{SITE_URLS[other]}），请运行：somark login --region {other}"
     )

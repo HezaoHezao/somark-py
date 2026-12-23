@@ -82,7 +82,7 @@ app.command(
     epilog=examples(
         "somark login",
         "somark login --region cn",
-        "somark login --region ai",
+        "somark login --region global",
         "somark login --api-key sk-...",
         "somark login --device-label \"MacBook Pro\"",
         "somark login --url https://private.example/api/v1",

@@ -12,14 +12,14 @@ import httpx
 
 from somark._config import CONFIG_DIR
 from somark._exceptions import ConnectionError, SessionExpired, TimeoutError
-from somark.cli._browser_auth import ORIGIN_AI, ORIGIN_CN, resolve_auth_origin
+from somark.cli._browser_auth import ORIGIN_CN, ORIGIN_GLOBAL, resolve_auth_origin
 from somark.cli._locale import tr
 from somark.cli._session import Session, SessionStore, SessionStoreError
 
 
 def origin_for_site(site: str) -> str:
     """刷新、撤销用的授权域。本机联调时跟登录一样遵循 SOMARK_AUTH_ORIGIN。"""
-    return resolve_auth_origin(ORIGIN_AI if site == "ai" else ORIGIN_CN)
+    return resolve_auth_origin(ORIGIN_GLOBAL if site == "global" else ORIGIN_CN)
 
 
 def _expired() -> str:
@@ -74,7 +74,7 @@ def _transient() -> str:
 
 def _client_disabled(client_id: str) -> str:
     return tr(
-        f"应用 {client_id} 已被停用，暂时无法续期。请稍后再试，或改用 somark login --api-key",
+        f"应用 {client_id} 已被停用，暂时无法续期。请稍后重试，或改用 somark login --api-key",
         f"The application {client_id} is disabled and cannot be renewed right now. Try later, or use somark login --api-key.",
     )
 

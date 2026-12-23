@@ -55,15 +55,15 @@ def _expired_message(client) -> str:
 # 后端 parse_access 的拒绝原因。后端文案偏短，这里补一句用户能照做的下一步。
 _REASON_HINTS = {
     "key_without_project": (
-        "这个 API Key 还没有绑定项目，请到工作台为它选择项目后重试",
+        "API Key 尚未绑定项目。请在工作台为该密钥绑定项目后重试",
         "This API key is not bound to a project. Choose a project for it in the workbench, then retry.",
     ),
     "project_unavailable": (
-        "凭证所属的项目已不可用（可能已删除），请换一个 Key，或重新运行 somark login 选择项目",
+        "当前凭据所属项目不可用。请更换 API Key，或重新运行 somark login 并选择可用项目",
         "The credential's project is no longer available. Use another key, or run somark login and choose a project.",
     ),
     "multiple_credentials": (
-        "一次请求只能使用一种凭证（API Key 或应用授权）",
+        "请求包含多种凭据。请仅使用 API Key 或应用授权中的一种",
         "A request can carry only one credential (API key or application authorization).",
     ),
 }

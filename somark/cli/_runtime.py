@@ -15,7 +15,7 @@ from somark._config import get_config_value, resolve_config, save_config
 from somark.cli._credential_choice import Choice, call_notice, choose_credential, mask_key
 from somark.cli._locale import is_english, tr
 from somark.cli._output import err_console, print_error
-from somark.cli._session import Session, SessionStore, SessionStoreError, note_seen_api_key
+from somark.cli._session import Session, SessionStore, SessionStoreError, note_seen_api_key, site_from_stored
 from somark.cli._session_http import attach_session
 
 api_key: Optional[str] = None
@@ -34,7 +34,7 @@ def _remember(source: str, value: str) -> float:
 
 
 def load_saved_session() -> Optional[Session]:
-    site = get_config_value("session_site")
+    site = site_from_stored(get_config_value("session_site"))
     client_id = get_config_value("session_client_id")
     if not site or not client_id:
         return None
@@ -50,7 +50,7 @@ def load_saved_session() -> Optional[Session]:
 
 @dataclass(frozen=True)
 class Credentials:
-    """本机上的两种官网凭证，以及这次请求会用哪一种。"""
+    """本机上官方 API 的两种凭证，以及这次请求会用哪一种。"""
 
     choice: Choice
     session: Optional[Session] = None
@@ -107,12 +107,12 @@ def session_accepts(base: Optional[str], session: Session) -> bool:
 def make_client() -> SoMark:
     choice = current_choice()
     if base_url and choice.kind != "session":
-        # 这次的地址不是官网档（私有部署、免费档）：本机的登录同样不跟过去，告诉用户一声
+        # 这次的地址不是官方 API（私有化部署、OXR Free API）：本机的登录同样不跟过去，提示用户
         saved = load_saved_session()
         if saved is not None and not session_accepts(base_url, saved):
             err_console.print(
                 tr(
-                    f"应用授权只发往登录时的地址 {saved.base_url}，这次请求（--base-url {base_url}）不会带上它",
+                    f"应用授权仅用于登录时的地址 {saved.base_url}，本次请求（--base-url {base_url}）未使用应用授权。",
                     f"The application authorization is only sent to {saved.base_url}; "
                     f"this request (--base-url {base_url}) will not carry it.",
                 )
@@ -120,10 +120,10 @@ def make_client() -> SoMark:
     key_on_machine = (os.environ.get("SOMARK_API_KEY") or "").strip() or str(get_config_value("api_key") or "").strip()
     if choice.kind == "session" and choice.session is not None and not session_accepts(base_url, choice.session):
         # --base-url 指向别的主机：Bearer 令牌绝不跟过去。这一次按没有会话处理，凭证规则交给
-        # resolve_config（显式 --base-url 到非官网主机不会隐式带官网 Key，到别的官网主机会被拦下）。
+        # resolve_config（显式 --base-url 到非官方主机不会隐式带官方 API 的 Key，到另一个官方站点会被拦下）。
         err_console.print(
             tr(
-                f"应用授权只发往登录时的地址 {choice.session.base_url}，这次请求（--base-url {base_url}）不会带上它",
+                f"应用授权仅用于登录时的地址 {choice.session.base_url}，本次请求（--base-url {base_url}）未使用应用授权。",
                 f"The application authorization is only sent to {choice.session.base_url}; "
                 f"this request (--base-url {base_url}) will not carry it.",
             )

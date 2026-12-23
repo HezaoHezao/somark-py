@@ -9,25 +9,25 @@ import re
 from typing import Any, Callable, Optional
 from urllib.parse import urlparse
 
-# 国内站（默认）；国外站见 OFFICIAL_REGION_BASE_URLS["ai"]
+# 国内站（默认）；海外站见 OFFICIAL_REGION_BASE_URLS["global"]
 DEFAULT_BASE_URL = "https://somark.cn/api/v1"
-# 免费档（OXR）：国内站和国外站各一个入口
+# OXR Free API：国内站和海外站各一个入口
 OXR_BASE_URLS = {
     "cn": "https://free-oxr.somark.cn/api/v1",
-    "ai": "https://free-oxr.somark.ai/api/v1",
+    "global": "https://free-oxr.somark.ai/api/v1",
 }
 OXR_DEFAULT_BASE_URL = OXR_BASE_URLS["cn"]
 OFFICIAL_REGION_BASE_URLS = {
     "cn": "https://somark.cn/api/v1",
-    "ai": "https://somark.ai/api/v1",
+    "global": "https://somark.ai/api/v1",
 }
 OFFICIAL_REGION_WORKBENCH = {
     "cn": "https://somark.cn/workbench/apikey",
-    "ai": "https://somark.ai/studio/apikey",
+    "global": "https://somark.ai/studio/apikey",
 }
 DEFAULT_TIMEOUT = 60.0
 DEFAULT_MAX_RETRIES = 2
-# OXR free-tier hard limits (client-side guard; do not silently truncate)
+# Hard limits of the OXR Free API (client-side guard; do not silently truncate)
 OXR_MAX_FILE_BYTES = 10 * 1024 * 1024
 OXR_MAX_PAGES = 20
 # OXR 官方文件格式（8 种）；Office 等完整格式仅 api/private
@@ -59,7 +59,7 @@ def _pdf_page_count(path: Path) -> Optional[int]:
 
 
 def enforce_oxr_input_limits(files: list[str]) -> None:
-    """Refuse OXR parse when file exceeds free-tier limits (no silent truncation)."""
+    """Refuse a parse on the OXR Free API when a file exceeds its limits (no silent truncation)."""
     from somark._exceptions import FileTooLargeError, UnsupportedFileError
 
     for raw in files:
@@ -71,7 +71,7 @@ def enforce_oxr_input_limits(files: list[str]) -> None:
         suffix = path.suffix.lower()
         if not suffix or suffix not in OXR_ALLOWED_SUFFIXES:
             raise UnsupportedFileError(
-                f"OXR free tier does not support '{suffix or '(no suffix)'}'. "
+                f"The OXR Free API does not support '{suffix or '(no suffix)'}'. "
                 "Run: somark login  (or somark login --url <private-base> for a private deployment).",
                 code=1104,
             )
@@ -79,7 +79,7 @@ def enforce_oxr_input_limits(files: list[str]) -> None:
         if size > OXR_MAX_FILE_BYTES:
             mb = size / (1024 * 1024)
             raise FileTooLargeError(
-                f"OXR free tier limit is 10 MB / 20 pages; file is {mb:.2f} MB. "
+                f"The OXR Free API limit is 10 MB / 20 pages; file is {mb:.2f} MB. "
                 "Refuse to parse (will not truncate). Run: somark login",
                 code=1132,
             )
@@ -87,13 +87,13 @@ def enforce_oxr_input_limits(files: list[str]) -> None:
             pages = _pdf_page_count(path)
             if pages is None:
                 raise FileTooLargeError(
-                    "OXR free tier limit is 10 MB / 20 pages; could not confirm the PDF page count. "
+                    "The OXR Free API limit is 10 MB / 20 pages; could not confirm the PDF page count. "
                     "Refuse to parse. Run: somark login",
                     code=1132,
                 )
             if pages > OXR_MAX_PAGES:
                 raise FileTooLargeError(
-                    f"OXR free tier limit is 10 MB / 20 pages; PDF has {pages} pages. "
+                    f"The OXR Free API limit is 10 MB / 20 pages; PDF has {pages} pages. "
                     "Refuse to parse (will not truncate). Run: somark login",
                     code=1132,
                 )
@@ -360,7 +360,7 @@ def classify_destination(url: str) -> str:
 
 
 def allows_missing_api_key(base_url: Optional[str]) -> bool:
-    """No user key is valid only for the free OXR endpoint or a non-official host."""
+    """No user key is valid only for the OXR Free API or a non-official host."""
     if not isinstance(base_url, str):
         return False
     base = base_url.strip()
@@ -373,7 +373,7 @@ def allows_missing_api_key(base_url: Optional[str]) -> bool:
 
 AUTO_LOGIN_HINT = "The official SoMark API needs a login or an API key. Run: somark login"
 OFFICIAL_HTTPS_HINT = "official host must use https://"
-# 旧分支写过的档位字段。现在只认 base_url 和 api_key 这一对，切换和 logout 时一并删掉
+# 旧分支写过的服务模式字段。现在只认 base_url 和 api_key 这一对，切换和 logout 时一并删掉
 LEGACY_TIER_KEYS = ("active_mode", "private_base_url", "private_api_key")
 
 
@@ -390,7 +390,7 @@ def _origin(url: str) -> tuple:
 def _key_follows(configured: Optional[str], target: str) -> bool:
     """配置的 Key 能否跟着这次另给的地址走。
 
-    没配地址的 Key 和 0.1.0 一样跟着走。配了地址的只跟到同一处：同源，或两边都是官网。
+    没配地址的 Key 和 0.1.0 一样跟着走。配了地址的只跟到同一处：同源，或两边都是官方 API。
     """
     if not configured:
         return True
@@ -399,7 +399,7 @@ def _key_follows(configured: Optional[str], target: str) -> bool:
     return _origin(configured) == _origin(target)
 
 
-# 换档或换站时记下这些变量当时的值。值不变就不再当作配置，用户改过之后才重新生效。
+# 切换服务或站点时记下这些变量当时的值。值不变就不再当作配置，用户改过之后才重新生效。
 ENV_HOLD_NAMES = ("SOMARK_API_KEY", "SOMARK_BASE_URL", "SOMARK_API_BASE_URL")
 
 
@@ -449,7 +449,7 @@ def hold_env(*names: str) -> None:
 
 
 def env_value(name: str) -> Optional[str]:
-    """环境变量的值。换档或换站时记下的原值返回 None，直到用户改掉或删掉它。"""
+    """环境变量的值。切换服务或站点时记下的原值返回 None，直到用户改掉或删掉它。"""
     raw = os.environ.get(name, "")
     text = str(raw).strip()
     held = _read_hold()
@@ -516,7 +516,7 @@ def _apply_pair(
         return cfg
     cfg["active_mode"] = "api"
     if kind is None:
-        # 配置里的官网地址写成了 http://：不发请求，也不带 Key
+        # 配置里的官方 API 地址写成了 http://：不发请求，也不带 Key
         cfg.update(base_url="", api_key=None, api_key_source=None, request_blocked=OFFICIAL_HTTPS_HINT)
         return cfg
     if key:
@@ -553,7 +553,7 @@ def resolve_config(
 
 
 def has_official_credentials() -> bool:
-    """配置的这一对是官网的，并且有 Key。"""
+    """配置的地址和 Key 属于官方 API，并且有 Key。"""
     url, key, _source = _configured_pair(_load_toml_config())
     return bool(key) and (not url or _kind_or_none(url) == "official")
 

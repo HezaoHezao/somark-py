@@ -57,6 +57,7 @@ def mock_http(mock_api_key, base_url):
     client = MagicMock(spec=HttpClient)
     client.api_key = mock_api_key
     client.base_url = base_url
+    client.bearer_supplier = None
     return client
 
 

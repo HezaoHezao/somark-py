@@ -8,7 +8,7 @@ from somark._exceptions import AuthenticationError
 
 
 def _enforce_oxr_for_http(http, files: list[str]) -> None:
-    """Apply free-tier limits only when this request's host is the OXR endpoint."""
+    """Apply the OXR Free API's limits only when this request goes there."""
     from somark._config import enforce_oxr_input_limits, is_oxr_endpoint
 
     base = getattr(http, "base_url", None)
@@ -39,6 +39,7 @@ from somark.resources._parse_core import (
     attach_warnings,
     build_parse_data,
     ensure_files_exist,
+    is_somark_api,
     resolve_file_inputs,
     run_limited_async,
     run_limited_sync,
@@ -98,7 +99,7 @@ class DocumentParser:
         extract_config: Optional[Union[ExtractConfig, Dict]] = None,
     ) -> ParseResponse:
         self._check_api_key()
-        data = build_parse_data(formats or ["md"], element_formats, extract_config)
+        data = build_parse_data(formats or ["md"], element_formats, extract_config, is_somark_api(self._http))
         with open(file, "rb") as f:
             files = {"file": (file, f, "application/octet-stream")}
             result = self._http.post("/parse/sync", data=data, files=files, headers={"Idempotency-Key": secrets.token_urlsafe(16)})
@@ -164,7 +165,7 @@ class DocumentParser:
         extract_config: Optional[Union[ExtractConfig, Dict]] = None,
     ) -> Task:
         self._check_api_key()
-        data = build_parse_data(formats or ["md"], element_formats, extract_config)
+        data = build_parse_data(formats or ["md"], element_formats, extract_config, is_somark_api(self._http))
         with open(file, "rb") as f:
             files = {"file": (file, f, "application/octet-stream")}
             result = self._http.post("/parse/async", data=data, files=files, headers={"Idempotency-Key": secrets.token_urlsafe(16)})
@@ -241,7 +242,7 @@ class AsyncDocumentParser:
         extract_config: Optional[Union[ExtractConfig, Dict]] = None,
     ) -> ParseResponse:
         self._check_api_key()
-        data = build_parse_data(formats or ["md"], element_formats, extract_config)
+        data = build_parse_data(formats or ["md"], element_formats, extract_config, is_somark_api(self._http))
         with open(file, "rb") as f:
             files = {"file": (file, f, "application/octet-stream")}
             result = await self._http.post("/parse/sync", data=data, files=files, headers={"Idempotency-Key": secrets.token_urlsafe(16)})
@@ -307,7 +308,7 @@ class AsyncDocumentParser:
         extract_config: Optional[Union[ExtractConfig, Dict]] = None,
     ) -> AsyncTask:
         self._check_api_key()
-        data = build_parse_data(formats or ["md"], element_formats, extract_config)
+        data = build_parse_data(formats or ["md"], element_formats, extract_config, is_somark_api(self._http))
         with open(file, "rb") as f:
             files = {"file": (file, f, "application/octet-stream")}
             result = await self._http.post("/parse/async", data=data, files=files, headers={"Idempotency-Key": secrets.token_urlsafe(16)})

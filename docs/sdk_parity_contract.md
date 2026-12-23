@@ -39,7 +39,7 @@ There is one address and one key, and the address decides the tier.
 
 - `api` (no address, or an official one): official SoMark, with the browser
   session or an API key. Official hosts must use `https://`.
-- `oxr` (`free-oxr.somark.cn` or `.ai`): the free tier, with no credential.
+- `oxr` (`free-oxr.somark.cn` or `.ai`): the OXR Free API, with no credential.
   SDKs refuse a file over 10 MB, a PDF over 20 pages or with an unreadable
   page count, and suffixes other than `.pdf`, `.png`, `.jpg`, `.jpeg`, `.bmp`,
   `.tif`, `.tiff`, `.webp`, before sending; they never truncate.

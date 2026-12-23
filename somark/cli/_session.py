@@ -11,6 +11,17 @@ from somark.cli._locale import tr
 SERVICE = "somark-cli"
 
 
+def stored_site(site: str) -> str:
+    """站点写进凭据库和配置文件（session_site）时的名称。旧版本把海外站写成 ai，沿用它，已有的登录才能继续用。"""
+    return "ai" if site == "global" else site
+
+
+def site_from_stored(value: object) -> str:
+    """凭据库或配置文件里的站点名称还原成 cn / global。"""
+    text = str(value or "").strip()
+    return "global" if text == "ai" else text
+
+
 class SessionStoreError(Exception):
     pass
 
@@ -42,7 +53,7 @@ class Session:
         # Windows 凭据管理器单条上限 2560 字节（UTF-16，约 1280 个字符）。默认的
         # ensure_ascii 会把每个汉字转义成 6 个字符，项目名稍长就超限，
         # 表现为"授权成功但保存失败"。保留原字符，一个汉字只占一个字符。
-        return json.dumps(asdict(self), separators=(",", ":"), ensure_ascii=False)
+        return json.dumps({**asdict(self), "site": stored_site(self.site)}, separators=(",", ":"), ensure_ascii=False)
 
     @classmethod
     def load_json(cls, raw: str) -> Optional["Session"]:
@@ -56,7 +67,7 @@ class Session:
             return None
         try:
             return cls(
-                site=str(payload["site"]),
+                site=site_from_stored(payload["site"]),
                 client_id=str(payload["client_id"]),
                 session_id=int(payload["session_id"]),
                 account_label=str(payload["account_label"]),
@@ -128,7 +139,7 @@ class SessionStore:
         self.backend = backend
 
     def _user(self, site: str, client_id: str) -> str:
-        return f"{site}:{client_id}"
+        return f"{stored_site(site)}:{client_id}"
 
     # 凭据库的任何异常（被锁、无后端、系统调用失败）都转成 SessionStoreError，
     # 调用方只需处理这一种，不会把 keyring 的 traceback 漏给用户。

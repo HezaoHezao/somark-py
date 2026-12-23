@@ -16,7 +16,7 @@ def _with(env: dict, file_cfg: dict, **kwargs):
 
 
 def test_old_private_config_keeps_its_key():
-    """0.1.0 的私有部署配置：base_url 是私有地址，Key 在 api_key。"""
+    """0.1.0 的私有化部署配置：base_url 是私有地址，Key 在 api_key。"""
     cfg = _with({}, {"base_url": "https://private.example/api/v1", "api_key": "local-key"})
     assert cfg["active_mode"] == "private"
     assert cfg["base_url"] == "https://private.example/api/v1"

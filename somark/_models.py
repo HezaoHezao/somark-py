@@ -46,6 +46,10 @@ class ExtractConfig:
     enable_table_image: bool = True
     enable_image_understanding: bool = True
     keep_header_footer: bool = False
+    # Character-level coordinates (`chars`) in the JSON output.
+    enable_word_tracing: bool = False
+    # Turn sideways or upside-down pages upright before parsing. None means off.
+    enable_page_rotate: Optional[bool] = None
 
     def model_dump(self) -> dict:
         return asdict(self)

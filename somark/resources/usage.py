@@ -10,7 +10,7 @@ def _require_usage_credentials(http) -> None:
     """/usage 接受 API Key 或应用访问令牌（Bearer），两样都没有才拒绝。
 
     令牌由 CLI 的 attach_session 挂上 bearer_supplier；HttpClient 带令牌时不会再往表单里放 api_key，
-    后端两种凭证同时出现会回 400 multiple_credentials。私有部署允许不带 Key 解析，但查用量仍要凭证。
+    后端两种凭证同时出现会回 400 multiple_credentials。私有化部署允许不带 Key 解析，但查用量仍要凭证。
     """
     from somark.resources.parser import _require_parser_credentials
 

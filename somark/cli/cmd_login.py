@@ -22,8 +22,8 @@ from somark._config import (
     write_pair,
 )
 from somark.cli._browser_auth import (
-    ORIGIN_AI,
     ORIGIN_CN,
+    ORIGIN_GLOBAL,
     BrowserAuthError,
     client_id_for_current_profile,
     origin_for_official_url,
@@ -36,7 +36,14 @@ from somark.cli._device import current_device_label, get_or_create_device_id
 from somark.cli._locale import default_region, is_english, region_hint, tr
 from somark.cli._output import console, print_error, print_success
 from somark.cli._reset import reset_saved_auth, warn_held_env
-from somark.cli._session import Session, SessionStore, SessionStoreError, note_seen_api_key
+from somark.cli._session import (
+    Session,
+    SessionStore,
+    SessionStoreError,
+    note_seen_api_key,
+    site_from_stored,
+    stored_site,
+)
 from somark.cli._session_http import origin_for_site, revoke
 
 
@@ -56,14 +63,14 @@ def _normalize_region(region: str) -> str:
     choice = region.strip().lower()
     if choice in {"cn", "china"}:
         return "cn"
-    if choice in {"ai", "global"}:
-        return "ai"
-    print_error("Invalid region. Use --region cn or --region ai")
+    if choice in {"global", "ai"}:  # ai 是旧版本对海外站的叫法，继续接受
+        return "global"
+    print_error("Invalid region. Use --region cn or --region global")
     raise typer.Exit(1)
 
 
 def _origin_from_region(region: str) -> str:
-    return ORIGIN_CN if region == "cn" else ORIGIN_AI
+    return ORIGIN_CN if region == "cn" else ORIGIN_GLOBAL
 
 
 def _resolve_region(region: Optional[str]) -> str:
@@ -108,7 +115,7 @@ def _warn_env_base_url() -> None:
     if env_url:
         console.print(
             tr(
-                f"环境变量 SOMARK_BASE_URL（{env_url}）优先于配置文件，去掉它后上面的设置才会生效",
+                f"环境变量 SOMARK_BASE_URL（{env_url}）优先于配置文件。如需使用以上设置，请清除该环境变量。",
                 f"SOMARK_BASE_URL ({env_url}) is set in the environment and takes precedence over the config file.",
             )
         )
@@ -117,13 +124,13 @@ def _warn_env_base_url() -> None:
 def _site_for_origin(origin: str) -> str:
     host = (urlparse(origin).hostname or "").lower()
     if host.endswith("somark.ai"):
-        return "ai"
+        return "global"
     return "cn"
 
 
 def _saved_official_site() -> Optional[str]:
-    site = str(get_config_value("session_site") or "").strip()
-    if site in ("cn", "ai"):
+    site = site_from_stored(get_config_value("session_site"))
+    if site in ("cn", "global"):
         return site
     saved = str(get_config_value("base_url") or "").strip()
     if is_official_api_host(saved):
@@ -132,7 +139,7 @@ def _saved_official_site() -> Optional[str]:
 
 
 def _reset_if_switching(target_site: Optional[str] = None) -> None:
-    """换档，或换到另一个官网，都先丢掉现有登录和配置。"""
+    """切换服务，或换到另一个官方站点，都先丢掉现有登录和配置。"""
     try:
         mode = resolve_config().get("active_mode")
     except ValueError:
@@ -175,7 +182,7 @@ def _revoke_post(url: str, body: dict):
 def _saved_under_another_id(store: SessionStore, site: str, client_id: str) -> Optional[Session]:
     """本机当前会话记在另一个 client_id 下时返回它，例如旧版本用 somark-cli 保存的会话。"""
     saved_id = str(get_config_value("session_client_id") or "")
-    if not saved_id or saved_id == client_id or get_config_value("session_site") != site:
+    if not saved_id or saved_id == client_id or site_from_stored(get_config_value("session_site")) != site:
         return None
     return store.load(site, saved_id)
 
@@ -234,13 +241,13 @@ def _browser_login(origin: str, no_open: bool, device_label: Optional[str]) -> N
         # 服务端已经签发了这条会话，但本机没存下来：不切换当前会话，也不写配置
         print_error(
             tr(
-                "授权已完成，但无法保存到系统凭据库。请到工作台撤销这次授权，或改用 somark login --api-key。",
+                "授权已完成，但登录信息未能保存到系统凭据库。请在工作台撤销本次授权，或改用 somark login --api-key。",
                 "Authorization completed, but it could not be saved to the system credential store. "
                 "Revoke it in the workbench, or use somark login --api-key instead.",
             )
         )
         raise typer.Exit(1)
-    save_config(session_site=site, session_client_id=client_id, **new_ids)
+    save_config(session_site=stored_site(site), session_client_id=client_id, **new_ids)
     if previous is not None and previous.client_id != client_id:
         # 新会话存在另一个键下，旧条目不会被覆盖，要单独删掉
         with contextlib.suppress(SessionStoreError):
@@ -265,7 +272,7 @@ def _browser_login(origin: str, no_open: bool, device_label: Optional[str]) -> N
         if not revoke(origin_for_site(site), previous, _revoke_post):
             console.print(
                 tr(
-                    "上一条应用授权未能在服务端撤销，请到工作台撤销",
+                    "无法确认原应用授权是否已撤销。请在工作台检查并撤销原授权",
                     "The previous application authorization could not be revoked on the server. Revoke it in the workbench.",
                 )
             )
@@ -281,7 +288,7 @@ def login(
     region: Optional[str] = typer.Option(
         None,
         "--region",
-        help="Official site: cn or ai. Defaults to the site matching this machine's language (Chinese -> cn, otherwise ai).",
+        help="Official site: cn (somark.cn, mainland China) or global (somark.ai, outside mainland China). Defaults to this machine's language (Chinese -> cn, otherwise global).",
     ),
     no_open: bool = typer.Option(False, "--no-open", help="Don't open the authorization page"),
     device_label: Optional[str] = typer.Option(
@@ -330,7 +337,7 @@ def login(
     key = _read_secret(api_key, allow_empty=True)
     _reset_if_switching()
     write_pair(target, key or None)
-    note = "URL + API key" if key else "URL only（已清除 API key）"
+    note = tr("地址和 API Key", "URL + API key") if key else tr("仅地址，原 API Key 已清除", "URL only, previous API key cleared")
     print_success(f"Private deployment saved ({note}) → {CONFIG_FILE}")
     console.print("active_mode=private")
     _warn_env_base_url()
