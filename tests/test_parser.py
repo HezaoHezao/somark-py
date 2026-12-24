@@ -296,3 +296,42 @@ async def test_async_create_accepts_multiple_files(tmp_path):
     parser = AsyncDocumentParser(http)
     tasks = await parser.create(file=files)
     assert [task.id for task in tasks] == ["task-a", "task-b"]
+
+
+def test_word_tracing_is_sent_only_when_on_and_turns_on_json():
+    from somark._models import ExtractConfig
+
+    off = build_parse_data(formats=["md"], extract_config=ExtractConfig())
+    assert off["output_formats"] == ["markdown"]
+    assert "enable_word_tracing" not in json.loads(off["feature_config"])
+
+    on = build_parse_data(formats=["md"], extract_config=ExtractConfig(enable_word_tracing=True))
+    assert on["output_formats"] == ["markdown", "json"]
+    assert json.loads(on["feature_config"])["enable_word_tracing"] is True
+
+
+def test_page_rotate_is_explicitly_off_for_somark_and_left_out_for_a_private_deployment():
+    from somark._http import HttpClient
+    from somark._models import ExtractConfig
+    from somark.resources._parse_core import is_somark_api
+
+    def rotate(config=None, **kwargs):
+        data = build_parse_data(extract_config=config, **kwargs)
+        return json.loads(data.get("feature_config", "{}")).get("enable_page_rotate", "unset")
+
+    assert rotate(somark_api=True) is False
+    assert rotate(ExtractConfig(), somark_api=True) is False
+    assert rotate(ExtractConfig(enable_page_rotate=True), somark_api=True) is True
+    assert rotate() == "unset"
+    assert rotate(ExtractConfig()) == "unset"
+    assert rotate({"enable_page_rotate": True}) is True
+
+    def http(url):
+        return HttpClient(api_key="k", base_url=url, timeout=1, max_retries=0)
+
+    assert is_somark_api(http("https://somark.cn/api/v1"))
+    assert is_somark_api(http("https://free-oxr.somark.ai/api/v1/"))
+    private = http("https://their-host/api/v1")
+    assert not is_somark_api(private)
+    private.bearer_supplier = lambda: "token"
+    assert is_somark_api(private)

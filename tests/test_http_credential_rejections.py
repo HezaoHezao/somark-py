@@ -10,8 +10,8 @@ from somark._http import HttpClient
     "status,reason,expected",
     [
         (403, "key_without_project", "绑定项目"),
-        (403, "project_unavailable", "项目已不可用"),
-        (400, "multiple_credentials", "一种凭证"),
+        (403, "project_unavailable", "所属项目不可用"),
+        (400, "multiple_credentials", "多种凭据"),
     ],
 )
 def test_credential_rejections_explain_the_next_step(status, reason, expected):

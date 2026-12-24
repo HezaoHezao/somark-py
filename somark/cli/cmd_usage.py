@@ -34,14 +34,14 @@ def account_scope_note() -> str:
 def _parse_date(value: str) -> datetime:
     if not _DATE.fullmatch(value):
         raise InvalidParamError(tr(
-            f"日期格式必须是 YYYY-MM-DD：{value}",
+            f"日期无效：{value}。请按 YYYY-MM-DD 格式输入有效日期",
             f"Dates must be YYYY-MM-DD: {value}",
         ))
     try:
         return datetime.strptime(value, "%Y-%m-%d")
     except ValueError as exc:
         raise InvalidParamError(tr(
-            f"日期不存在：{value}",
+            f"日期无效：{value}。请按 YYYY-MM-DD 格式输入有效日期",
             f"Not a real date: {value}",
         )) from exc
 

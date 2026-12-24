@@ -70,10 +70,10 @@ def login_notice(project_name: str, project_id: str, masked: str, client_id: str
             "The newer configuration takes priority."
         )
     return (
-        "已使用本次登录的应用授权。\n"
+        f"当前使用「{name}」应用授权，用量计入所选项目。\n"
         f"项目：{project_name}（{project_id}）\n"
-        f"本机还留着 API Key（{masked}），这次不会用它。之后的解析会计到「{name}」，不会计到 API Key。\n"
-        "要改回 API Key，请重新配置它（修改环境变量 SOMARK_API_KEY，或写入配置文件）。配置时间更新后，Key 会重新优先。"
+        f"本机已配置的 API Key（{masked}）不会被使用。\n"
+        "如需改用 API Key，请重新配置（更新环境变量 SOMARK_API_KEY 或配置文件）。两种凭据同时存在时，以配置时间较晚的为准。"
     )
 
 
@@ -140,7 +140,7 @@ def status_lines(
         if english:
             head = "This command will use: " + ("application authorization" if using_session else "API key")
         else:
-            head = "当前请求会使用：" + ("应用授权" if using_session else "API Key")
+            head = "当前请求使用：" + ("应用授权" if using_session else "API Key")
         return [head, session_line(), key_line()]
     if session is not None:
         return [session_line()]
@@ -158,7 +158,7 @@ def call_notice(choice: Choice, masked: str, english: bool) -> Optional[str]:
                 f"Using application authorization · {name} · project {project}\n"
                 f"An older API key ({masked}) is present and was not used."
             )
-        return f"使用应用授权 · {name} · 项目 {project}\n本机另有 API Key（{masked}），配置更早，本次未使用。"
+        return f"本次使用 {name} 应用授权，项目为「{project}」。\nAPI Key（{masked}）配置时间较早，未使用。"
     if choice.kind == "api_key" and choice.session is not None:
         project = choice.session.project_name
         if english:
@@ -168,8 +168,8 @@ def call_notice(choice: Choice, masked: str, english: bool) -> Optional[str]:
                 "To switch back: Run somark login again."
             )
         return (
-            f"使用 API Key（{masked}）。用量记在这个 API Key 的项目。\n"
-            f"本机另有应用授权（项目 {project}），配置更早，本次未使用。\n"
-            "要改回应用授权，请重新运行 somark login。"
+            f"本次使用 API Key（{masked}），用量计入该密钥所属项目。\n"
+            f"项目「{project}」的应用授权配置时间较早，未使用。\n"
+            "如需改用应用授权，请重新运行 somark login。"
         )
     return None

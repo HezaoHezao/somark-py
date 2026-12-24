@@ -152,16 +152,20 @@ def test_login_no_open_saves_browser_credentials(isolated):
     assert "access-1" not in saved
 
 
-def test_login_region_ai_uses_global_origin(isolated):
+@pytest.mark.parametrize("region", ["global", "ai"])  # ai: the site's name in earlier versions
+def test_login_region_global_uses_global_origin(isolated, region):
     store = SessionStore(MemoryKeyring())
     with patch(
         "somark.cli.cmd_login.run_browser_login",
         return_value=_draft("https://somark.ai/api/v1"),
     ) as started, patch("somark.cli.cmd_login.SessionStore", return_value=store):
-        result = runner.invoke(_app(), ["login", "--region", "ai", "--no-open"])
+        result = runner.invoke(_app(), ["login", "--region", region, "--no-open"])
     assert result.exit_code == 0, result.output
     assert started.call_args.kwargs["origin"] == "https://somark.ai"
-    assert store.load("ai", "somark-cli-py").base_url == "https://somark.ai/api/v1"
+    assert store.load("global", "somark-cli-py").base_url == "https://somark.ai/api/v1"
+    # 磁盘上沿用旧版本的写法，新旧版本共用同一条登录
+    assert ("somark-cli", "ai:somark-cli-py") in store.backend.data
+    assert 'session_site = "ai"' in _read_config(isolated)
 
 
 def test_login_without_region_uses_cn_in_chinese_locale_and_shows_switch_hint(isolated):
@@ -172,8 +176,8 @@ def test_login_without_region_uses_cn_in_chinese_locale_and_shows_switch_hint(is
         result = runner.invoke(_app(), ["login", "--no-open"])
     assert result.exit_code == 0, result.output
     assert started.call_args.kwargs["origin"] == "https://somark.cn"
-    assert "已按本机语言环境选择国内站" in result.output
-    assert "somark login --region ai" in result.output
+    assert "已根据系统语言选择国内站" in result.output
+    assert "somark login --region global" in result.output
 
 
 def test_login_without_region_uses_global_site_and_english_in_foreign_locale(isolated, monkeypatch):
@@ -325,7 +329,7 @@ def test_use_replaces_the_pair_so_the_file_keeps_one_base_url_and_one_api_key(is
     switched = runner.invoke(_app(), ["use", "oxr"])
     assert switched.exit_code == 0, switched.output
     text = _read_config(isolated)
-    # 先删后写：官网的地址和 Key 一起删掉，免费档按站点选 .ai
+    # 先删后写：官方 API 的地址和 Key 一起删掉，OXR Free API 按站点选 .ai
     assert 'base_url = "https://free-oxr.somark.ai/api/v1"' in text
     for gone in ("sk-official", "active_mode", "private_base_url"):
         assert gone not in text

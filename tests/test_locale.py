@@ -35,8 +35,8 @@ def test_unknown_defaults_to_chinese():
 
 def test_region_hint_names_the_other_site_command(monkeypatch):
     monkeypatch.setenv("SOMARK_LANG", "zh")
-    assert "somark login --region ai" in region_hint("cn")
-    assert "somark login --region cn" in region_hint("ai")
+    assert "somark login --region global" in region_hint("cn")
+    assert "somark login --region cn" in region_hint("global")
     monkeypatch.setenv("SOMARK_LANG", "en")
-    assert "somark login --region ai" in region_hint("cn")
+    assert "somark login --region global" in region_hint("cn")
     assert "China site" in region_hint("cn")

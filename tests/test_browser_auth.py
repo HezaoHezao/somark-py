@@ -446,7 +446,7 @@ def test_refresh_and_revoke_origin_follow_auth_origin_override(monkeypatch):
     assert origin_for_site("cn") == "https://somark.cn"
     monkeypatch.setenv("SOMARK_AUTH_ORIGIN", "http://127.0.0.1:4869")
     assert origin_for_site("cn") == "http://127.0.0.1:4869"
-    assert origin_for_site("ai") == "http://127.0.0.1:4869"
+    assert origin_for_site("global") == "http://127.0.0.1:4869"
 
 
 def _approved_flat_without_status():
@@ -514,7 +514,7 @@ def test_denied_in_browser_stops_polling_with_a_clear_message():
         polls["n"] += 1
         return 403, {"code": 403, "message": "授权已拒绝", "data": {"reason": "access_denied"}}, 0
 
-    with pytest.raises(BrowserAuthError, match="授权被取消"):
+    with pytest.raises(BrowserAuthError, match="授权已取消"):
         run_browser_login(
             origin="https://somark.cn",
             client_id="somark-cli",

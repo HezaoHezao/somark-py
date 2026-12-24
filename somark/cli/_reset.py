@@ -32,7 +32,7 @@ def end_saved_sessions() -> None:
     except SessionStoreError:
         clear_config("session_site", "session_client_id")
         return
-    for site in ("cn", "ai"):
+    for site in ("cn", "global"):
         try:
             session = store.load(site, client_id)
         except SessionStoreError:
@@ -61,7 +61,7 @@ def warn_held_env() -> None:
     listed = ", ".join(names)
     console.print(
         tr(
-            f"这些环境变量里原来的值已停用，修改或删除后才会重新生效：{listed}",
+            f"已忽略以下环境变量的原值：{listed}。如需继续使用，请更新其值。",
             f"The previous values of these environment variables are now ignored. Change or unset them to use them again: {listed}",
         )
     )

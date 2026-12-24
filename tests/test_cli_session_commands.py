@@ -84,9 +84,9 @@ def test_parse_with_session_sends_only_bearer_and_an_idempotency_key(monkeypatch
     assert auth == "Bearer access-1"
     assert b"api_key" not in body and b"sk-older-key-0000" not in body
     assert re.fullmatch(r"[A-Za-z0-9_-]{16,64}", idem or "")
-    assert "本机另有 API Key" in result.stderr
+    assert "配置时间较早，未使用" in result.stderr
     # 结果写到 stdout 时，提示不能混进去
-    assert "本机另有 API Key" not in result.stdout
+    assert "配置时间较早，未使用" not in result.stdout
     assert "使用应用授权" not in result.stdout
 
 
@@ -336,7 +336,7 @@ def test_logout_revokes_the_session_then_clears_local_state():
     ]
     assert SessionStore().load("cn", "somark-cli-py") is None
     assert "session_site" not in cfgmod.CONFIG_FILE.read_text(encoding="utf-8")
-    assert "撤销未确认" not in result.output
+    assert "无法确认服务端是否已撤销授权" not in result.output
 
 
 def test_logout_still_clears_local_state_when_revoke_is_not_confirmed():
@@ -344,7 +344,7 @@ def test_logout_still_clears_local_state_when_revoke_is_not_confirmed():
     with patch("somark.cli.cmd_auth._revoke_post", lambda url, body: (0, {})):
         result = runner.invoke(_app(), ["logout"])
     assert result.exit_code == 0, result.output
-    assert "服务端撤销未确认" in result.output
+    assert "无法确认服务端是否已撤销授权" in result.output
     assert SessionStore().load("cn", "somark-cli-py") is None
 
 
@@ -372,7 +372,7 @@ def test_login_tells_the_user_when_the_old_session_could_not_be_revoked():
     ):
         result = runner.invoke(_app(), ["login", "--region", "cn", "--no-open"])
     assert result.exit_code == 0, result.output
-    assert "上一条应用授权未能在服务端撤销" in result.output
+    assert "无法确认原应用授权是否已撤销" in result.output
     assert SessionStore().load("cn", "somark-cli-py").refresh_token == "refresh-1"
 
 
@@ -391,7 +391,7 @@ def test_login_does_not_switch_when_saving_to_the_credential_store_fails():
     ), patch("somark.cli.cmd_login._revoke_post", lambda url, body: pytest.fail("must not revoke the old one")):
         result = runner.invoke(_app(), ["login", "--region", "cn", "--no-open"])
     assert result.exit_code == 1
-    assert "无法保存到系统凭据库" in result.output
+    assert "未能保存到系统凭据库" in result.output
     assert SessionStore().load("cn", "somark-cli-py").refresh_token == "old-refresh"
     assert cfgmod.CONFIG_FILE.read_text(encoding="utf-8") == before
 
@@ -484,7 +484,7 @@ def test_status_with_both_credentials_shows_which_is_used_and_when():
         as_json = runner.invoke(_app(), ["auth", "status", "--output", "json"])
     assert result.exit_code == 0, result.output
     lines = result.output.splitlines()
-    assert "当前请求会使用：应用授权" in lines
+    assert "当前请求使用：应用授权" in lines
     assert any(line.startswith("应用授权：项目 默认项目（prj_123），配置于") and line.endswith("使用中") for line in lines)
     key_line = next(line for line in lines if line.startswith("API Key："))
     assert "sk-a...ijkl" in key_line and "来自环境变量" in key_line and key_line.endswith("未使用")
@@ -503,7 +503,7 @@ def test_status_flips_to_the_api_key_when_it_is_configured_later():
     with patch.dict("os.environ", {"SOMARK_API_KEY": "sk-abcdefghijkl"}):
         result = runner.invoke(_app(), ["auth", "status"])
     lines = result.output.splitlines()
-    assert "当前请求会使用：API Key" in lines
+    assert "当前请求使用：API Key" in lines
     assert next(line for line in lines if line.startswith("应用授权：")).endswith("未使用")
     assert next(line for line in lines if line.startswith("API Key：")).endswith("使用中")
 
@@ -513,7 +513,7 @@ def test_status_with_only_a_session_prints_only_that_one(monkeypatch):
     result = runner.invoke(_app(), ["auth", "status"])
     assert result.exit_code == 0, result.output
     assert "API Key" not in result.output
-    assert "当前请求会使用" not in result.output
+    assert "当前请求使用" not in result.output
     assert "应用授权：项目 默认项目（prj_123）" in result.output
 
 
@@ -588,8 +588,8 @@ def test_logout_reports_a_local_delete_failure_without_crashing(monkeypatch):
     with patch("somark.cli.cmd_auth._revoke_post", return_value=(200, {"code": 0, "data": {"status": "revoked"}})):
         result = runner.invoke(_app(), ["auth", "logout"])
     assert result.exit_code == 0, result.output
-    assert "没能删除" in result.output
-    assert "服务端撤销未确认" not in result.output
+    assert "无法删除系统凭据库中的登录记录" in result.output
+    assert "无法确认服务端是否已撤销授权" not in result.output
     assert cfgmod.get_config_value("session_site") in (None, "")
 
 

@@ -1,3 +1,5 @@
+import json
+
 from somark.cli._session import Session, SessionStore, SessionStoreError, note_seen_api_key
 
 
@@ -40,6 +42,20 @@ def test_save_roundtrip_uses_injected_backend():
     loaded = store.load("cn", "somark-cli")
     assert loaded.access_token == "a"
     assert loaded.refresh_token == "r"
+
+
+def test_login_saved_as_ai_by_an_earlier_version_still_loads():
+    backend = MemoryKeyring()
+    store = SessionStore(backend)
+    raw = json.loads(_session().dump())
+    raw.update(site="ai", base_url="https://somark.ai/api/v1")
+    backend.set_password("somark-cli", "ai:somark-cli", json.dumps(raw))
+    loaded = store.load("global", "somark-cli")
+    assert loaded is not None and loaded.site == "global"
+    store.save(loaded)
+    assert json.loads(backend.get_password("somark-cli", "ai:somark-cli"))["site"] == "ai"
+    store.delete("global", "somark-cli")
+    assert backend.data == {}
 
 
 def test_missing_backend_raises():

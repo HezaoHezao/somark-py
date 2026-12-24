@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 from typing import Any, List, Optional
 
@@ -30,6 +31,7 @@ app = typer.Typer(
         "somark parse document.pdf --formats md,json --out parsed/",
         "somark parse a.pdf b.pdf --out parsed/",
         "somark parse --file-list files.txt --out parsed/",
+        "somark parse document.pdf --word-tracing",
         "somark parse document.pdf --async",
         "somark parse --task-id TASK_ID --wait",
     ),
@@ -57,6 +59,8 @@ def parse(
     no_table_image: bool = typer.Option(False, "--no-table-image", help="Disable table images"),
     no_image_understanding: bool = typer.Option(False, "--no-image-understanding", help="Disable image understanding"),
     keep_header_footer: bool = typer.Option(False, "--keep-header-footer", help="Keep headers and footers"),
+    page_rotate: bool = typer.Option(False, "--page-rotate", help="Turn sideways or upside-down pages upright before parsing"),
+    word_tracing: bool = typer.Option(False, "--word-tracing", help="Return character-level coordinates (chars) in the JSON output"),
     async_mode: bool = typer.Option(False, "--async", help="Submit async task only"),
     task_id: Optional[str] = typer.Option(None, "--task-id", help="Query/wait for existing task"),
     wait: bool = typer.Option(False, "--wait", help="Wait for async task (use with --task-id)"),
@@ -64,6 +68,14 @@ def parse(
 ):
     client = runtime.make_client()
     fmt_list = normalize_save_formats(formats)
+    if word_tracing and "json" not in fmt_list:
+        # `chars` only exists in JSON. With the default format and a single output, JSON replaces Markdown.
+        source = ctx.get_parameter_source("formats")
+        default_format = source is not None and source.name == "DEFAULT"
+        if default_format and (not out or out.lower().endswith(".json")):
+            fmt_list = ["json"]
+        else:
+            fmt_list = [*fmt_list, "json"]
     extract_config = ExtractConfig(
         enable_title_level_recognition=title_levels,
         enable_text_cross_page=cross_page_text,
@@ -72,6 +84,8 @@ def parse(
         enable_table_image=not no_table_image,
         enable_image_understanding=not no_image_understanding,
         keep_header_footer=keep_header_footer,
+        enable_word_tracing=word_tracing,
+        enable_page_rotate=True if page_rotate else None,
     )
     element_formats = ElementFormats(image=image_fmt, formula=formula_fmt, table=table_fmt, cs=cs_fmt)
     input_files = _collect_input_files(files or [], file_list)
@@ -99,7 +113,7 @@ def parse(
                 response.source_file_name = response.source_file_name or task.file_name
                 plan = plan_output(response.source_file_name or "output", out, fmt_list, allow_stdout=True)
                 if plan.stdout:
-                    console.print(response._content_for_format(fmt_list[0]), end="")
+                    sys.stdout.write(response._content_for_format(fmt_list[0]))
                     return
                 _save_output_plan(response, plan)
                 for output in _plan_paths(plan):
@@ -172,7 +186,7 @@ def parse(
                 element_formats=element_formats,
                 extract_config=extract_config,
             )
-            console.print(response._content_for_format(fmt_list[0]), end="")
+            sys.stdout.write(response._content_for_format(fmt_list[0]))
             return
 
         with make_spinner(f"Parsing {file}...") as progress:

@@ -19,14 +19,30 @@ pip install somark
 ```bash
 somark login
 somark login --region cn
-somark login --region ai
+somark login --region global
 somark login --api-key sk-...
 somark use api
 somark use oxr
 somark auth status
 ```
 
-`login` 打开浏览器。不带 `--region` 时按本机语言选站（中文环境走国内站，其他走国外站），提示语言同样跟随本机，输出里会告诉你怎么切换站点。可用 `SOMARK_LANG=zh|en` 强制指定。确认项目后，CLI 把这次会话放进系统凭据库。`login --api-key` 不打开浏览器，导入已有 Key。两样都在时，后配置的优先。`use` 在 `api`（官网 API）、`oxr`、`private` 之间切换。`auth status` 查看当前档是否可用。
+`login` 打开浏览器。`--region` 指定站点：`cn` 为国内站（somark.cn），`global` 为海外站（somark.ai）。不指定时按系统语言选择（中文环境使用国内站，其他使用海外站），提示语言同样跟随系统，输出中会说明如何切换站点。可用 `SOMARK_LANG=zh|en` 强制指定。确认项目后，CLI 把这次会话放进系统凭据库。`login --api-key` 不打开浏览器，导入已有 Key。两种凭据同时存在时，以配置时间较晚的为准。`use` 在 `api`（SoMark API）、`oxr`（OXR Free API）、`private`（私有化部署）之间切换。`auth status` 查看当前服务是否可用。
+
+## 可选解析功能
+
+两个功能默认都关闭，大多数文档不需要打开。
+
+| 参数 | 什么时候打开 | 打开后的变化 |
+| --- | --- | --- |
+| `--page-rotate` | 扫描件或拍照的页面横着、倒着，或者解析出来文字错乱、顺序不对 | 页面方向矫正：解析前先把页面转正，返回的坐标仍以原页面为准 |
+| `--word-tracing` | 需要逐字定位，例如在原文上高亮某个词、点击跳转到原文位置 | 字符级回溯：JSON 的文本块多出 `chars`，JSON 会增大数倍 |
+
+```bash
+somark parse scan.pdf --page-rotate
+somark parse report.pdf --word-tracing --formats json --out report.json
+```
+
+`chars` 的每一项是 `[start, end, x1, y1, x2, y2]`：前两个数是块内 `content` 的半开区间，按 UTF-16 单位计数（文字里没有 emoji 或生僻字时，和 Python 字符串下标一致），后四个数是以 `page_size` 像素为单位的框。没有 `chars` 的块表示没有逐字坐标，请改用块的 `bbox`。`--word-tracing` 总会请求 JSON。在代码里通过 `ExtractConfig` 的 `enable_page_rotate` 和 `enable_word_tracing` 开启。私有化部署需要自身支持这两个功能。
 
 ## 文档
 

@@ -37,7 +37,7 @@ def status(
         logged_in = True
         method = "oxr"
     elif mode == "private":
-        # 私有部署的地址已经配好；要不要 Key 由部署自己决定
+        # 私有化部署的地址已经配好；要不要 Key 由部署自己决定
         logged_in = True
         method = "private"
     else:
@@ -92,7 +92,7 @@ def logout():
     """Revoke the login and clear base_url and api_key from the config file."""
     end_saved_session()
     clear_config("api_key", "base_url", *LEGACY_TIER_KEYS, "session_site", "session_client_id")
-    print_success(tr("已退出，配置文件里的 base_url 和 api_key 已清除", "Logged out; base_url and api_key were cleared from the config file"))
+    print_success(tr("已退出登录，并清除配置文件中的 base_url 和 api_key", "Logged out; base_url and api_key were cleared from the config file"))
 
 
 def end_saved_session() -> bool:
@@ -110,7 +110,7 @@ def end_saved_session() -> bool:
     if not confirmed:
         console.print(
             tr(
-                "服务端撤销未确认，请到工作台撤销",
+                "无法确认服务端是否已撤销授权。请在工作台检查授权状态，必要时手动撤销",
                 "Server-side revocation was not confirmed. Revoke it in the workbench.",
             )
         )
@@ -120,7 +120,7 @@ def end_saved_session() -> bool:
         # 下面会清掉 session_site，CLI 不会再读这条记录；只是凭据库里还留着
         console.print(
             tr(
-                "本机凭据库里的会话记录没能删除，CLI 之后不会再使用它",
+                "无法删除系统凭据库中的登录记录。已停用该记录",
                 "The session could not be removed from the system credential store. The CLI will not use it again.",
             )
         )
