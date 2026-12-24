@@ -23,7 +23,7 @@ OFFICIAL_REGION_BASE_URLS = {
 }
 OFFICIAL_REGION_WORKBENCH = {
     "cn": "https://somark.cn/workbench/apikey",
-    "global": "https://somark.ai/studio/apikey",
+    "global": "https://somark.ai/Studio/apikey",  # 大写 S：海外站只对 /Studio 开头的路径检查登录
 }
 DEFAULT_TIMEOUT = 60.0
 DEFAULT_MAX_RETRIES = 2
